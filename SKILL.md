@@ -332,11 +332,28 @@ For self-hosting compilers:
 
 ---
 
-## 8. Phase 8 — Concurrency, Parallelism & Scalability Verification
+## 8. Phase 8 — Algorithmic & Multi-Core Scalability Verification
 
+Scalability has two orthogonal halves: **asymptotic scalability** (mandatory for *every* language implementation—compiler, runtime, and standard library—even purely single-threaded ones) and **parallel scalability** (required whenever the language or compiler executes across multiple cores).
+
+### 8.1 Concentric Layer-by-Layer Algorithmic Scalability (`O(n log n)` Composition Discipline)
+Do NOT wait until end-to-end benchmarks to discover quadratic blowups. Verify the entire codebase **in concentric layers, strictly from innermost to outermost** (e.g., Layer 0: primitives, interner, allocators, hashing, core collections → Layer 1: lexer, parser, AST/IR builders → Layer 2: resolver, type checker, static analyses → Layer 3: IR optimization passes, register allocator, emitters → Layer 4: whole-workspace compilation, incremental driver, linker, LSP/MCP, stdlib, runtime):
+- **Compositional `O(n log n)` Invariant:** Prove and empirically verify that **every operation in each concentric layer runs in at most $O(n \log n)$ time** (or strictly tighter—$O(1)$, $O(\log n)$, or $O(n)$—where specified). Because quasi-linear bounds compose cleanly across concentric architectural rings,
+  $$O(n \log n) \circ O(n \log n) = O\big((n \log n) \log(n \log n)\big) \approx O(n \log n),$$
+  locking every inner layer to $\le O(n \log n)$ guarantees that outer layers built atop them remain quasi-linear as problem sizes grow—whereas a single unverified $O(n^2)$ helper in an inner ring silently turns outer passes into $O(n^3)$ or $O(n^4)$ cliffs!
+- **Empirical `1x -> 8x` Benchmark Unit Tests (Hard `<= 9.5x` Gate):**
+  For **every** operation in each layer (innermost ring first, certifying ring $k$ before moving to ring $k+1$), write dedicated scaling benchmark unit tests and run them at problem size **`1x`** and **`8x`** (chosen large enough to stay well above fixed startup overhead, with zero setup/teardown noise inside the measured closure, measured via unloaded pinned-core wall time and/or hardware-PMU `RetiredInstructions` + allocated heap bytes):
+  - **`O(n log n)` quasi-linear layer gate:** Performance at `8x` problem size MUST be **no more than `9.5x`** the time/instructions taken at `1x` size (for large $n$, $\frac{8n \log_2(8n)}{n \log_2 n} = 8\left(1 + \frac{3}{\log_2 n}\right) \le 9.5$ once $n \ge 2^{16}$, and easily $\le 9.5\times$ for linear $O(n)$ ops at $\approx 8.0\times$, while an accidental $O(n^2)$ regression explodes to $\approx 64\times$!).
+  - **Tighter per-class budgets when applicable:**
+    - `O(1)` operations: `<= 1.5x` at `8x` size
+    - `O(log n)` operations: `<= 2.0x` at `8x` size
+    - `O(n)` operations: `<= 9.0x` preferred (`<= 9.5x` hard cap) at `8x` size
+    - `O(n log n)` operations: **`<= 9.5x`** hard cap at `8x` size
+    - Zero-allocation fast paths: assert `allocated_bytes == 0`
+  - **Mandatory Negative Controls:** Include an intentional `O(n^2)` control (`~64x` at `8x` input) and an intentional heap-allocating control to prove the scaling harness actually fails closed on violations!
+
+### 8.2 Concurrency, Race Freedom, Thread-Local Storage & Synchronization Audits
 *(Required whenever the language supports threads, tasks, actors, async/await, STM, or automatic parallelization—and also for parallel compiler pipelines!)*
-
-### 8.1 Race Freedom, Thread-Local Storage & Synchronization Audits
 - **Hunt Every Process-Global Mutable Variable:** Audit the entire runtime and compiler for global static buffers (`errno`, `stat`/`timespec`/`wait4` scratch structs, free lists, RC drop worklists, active-BigInt counters, memo tables, STM transaction slots, PMU structs, arena pointers). Every per-thread scratch state MUST live in **true TLS** (`%fs`/`TPIDR_EL0`/`tp` or `thread_local`) or be synchronized with proper atomics/locks!
 - **Atomic RC & Slab Safety:** If heap values cross threads, verify RC increments/decrements, slab freelists, and table growth (`realloc`/`munmap`) are strictly thread-safe (or prove thread-local ownership statically so shared values use atomic RC while thread-local values stay non-atomic).
 - **Zero Spurious Thread-Creation Storms:** Use a **persistent work-stealing thread pool** (never `clone`/`pthread_create` + 4 MiB `mmap` stack per `parMap` call!), and ensure nested parallelism steals work instead of serializing behind a global lock or deadlocking!
@@ -345,20 +362,12 @@ For self-hosting compilers:
 - **Deterministic Parallel Compilation:** Verify `COMPILER_THREADS=1` and `COMPILER_THREADS=N` produce **bit-identical** object/executable SHA-256 outputs!
 - **Stress & Race Detection:** Run high-contention multi-threaded stress suites under ThreadSanitizer (TSan), Helgrind/DRD, and repeated randomized thread schedules (checking deadlocks, livelocks, lost wakeups, and ABA bugs).
 
-### 8.2 Physical-Core Scaling (`1C -> 2C -> 4C -> 8C -> 16C+`) & Algorithmic PMU Scaling
+### 8.3 Physical-Core Scaling (`1C -> 2C -> 4C -> 8C -> 16C+`)
 - **Multi-Core Speedup Curves:** Measure parallel workloads pinned to `1, 2, 4, 8, 16` physical cores (disabling SMT/HT interference when measuring physical scaling) and record:
   - Wall-clock speedup $S(p) = T_1 / T_p$ vs. ideal linear $p$.
   - Parallel efficiency $E(p) = S(p) / p$.
   - Hardware-PMU **retired-instruction overhead** $\text{Insns}(p) / \text{Insns}(1)$ (exposes spin-wait waste, excessive stealing, and atomic contention!).
   - Peak RSS vs. core count (exposes per-thread memory bloat).
-- **Algorithmic Complexity Verification (`1x -> 8x` Hardware-PMU Scaling):**
-  For compiler passes, data structures, and runtime kernels, assert algorithmic complexity on pinned single-core hardware PMU counters (`RetiredInstructions` and allocated heap bytes as input grows `1x -> 8x`, with zero setup/teardown noise inside measured closures):
-  - `O(1)` operations: `<= 1.5x`
-  - `O(log n)` operations: `<= 2.0x`
-  - `O(n)` operations: `<= 9.0x` preferred (`< 10.5x` hard cap)
-  - `O(n log n)` operations: appropriately bounded
-  - Zero-allocation fast paths: assert `allocated_bytes == 0`
-  - **Mandatory Negative Controls:** Include an intentional `O(n^2)` loop (`~64x` at `8x` input) and an intentional heap allocation to prove the PMU scaling harness actually rejects violations!
 
 ---
 
@@ -491,10 +500,11 @@ Do NOT declare a language implementation complete, correct, stable, scalable, or
 | 9 | **Correctness** | Bootstrap Fixpoint & DDC *(if self-hosted)* | Cross-directory hermetic `sha256(stage2) == sha256(stage3)` AND DDC `sha256(stage2_A) == sha256(stage2_B)` |
 | 10 | **Stability** | Valgrind (`--valgrind-slab`) & Sanitizers | `0 errors / 0 leaks` (`0/0`) + `live_objects() == 0` + `RT_STRICT=1` across full test suite AND benchmark suite (AOT + interpreter) |
 | 11 | **Stability** | Fuzzing & Concolic Torture | Zero crashes, hangs, leaks, or differential mismatches across coverage fuzzing, AST differential fuzzing, concolic checks, and cache-poisoning mutation tests |
-| 12 | **Scalability** | Concurrency & `1C -> NC` Scaling *(if parallel)* | Race-free (TLS/atomics/TSan), deterministic parallel builds & float reductions, strong multi-core speedup + verified `1x -> 8x` PMU complexity scaling |
-| 13 | **Performance** | C-Baseline Benchmarks & Bottom-Up Disasm | Full benchmark table vs. idiomatic `gcc/clang -O3` C (compile time, stripped binary size, `1C`/`NC` wall time, Peak RSS, PMU instructions/cycles) + hot-loop disassembly audited |
-| 14 | **Performance** | Top-Down DWARF5 / PMU / Syscall / PGO | `-O3 -g` DWARF5 verified; compiler self-compile & benchmarks profiled (`perf`, `strace`, Peak RSS); `O(N^2)` passes, COW cliffs, and syscall storms eliminated |
-| 15 | **Tooling** | LSP / MCP / REPL / Packaging / Hygiene | Real semantic diagnostics, multi-request EOF/cancel safety, atomic config edits, stripped size & symbol tree-shake audits clean, lockstep spec/docs updated |
+| 12 | **Scalability** | Concentric-Layer `O(n log n)` Scaling | Every layer from innermost to outermost passes `1x -> 8x` scaling unit tests (`<= 9.5x` cap; tighter for `O(1)`/`O(log n)`/`O(n)`) with failing `O(n^2)` negative controls |
+| 13 | **Scalability** | Concurrency & `1C -> NC` Scaling *(if parallel)* | Race-free (TLS/atomics/TSan), deterministic parallel builds & float reductions, strong physical-core speedup & parallel efficiency |
+| 14 | **Performance** | C-Baseline Benchmarks & Bottom-Up Disasm | Full benchmark table vs. idiomatic `gcc/clang -O3` C (compile time, stripped binary size, `1C`/`NC` wall time, Peak RSS, PMU instructions/cycles) + hot-loop disassembly audited |
+| 15 | **Performance** | Top-Down DWARF5 / PMU / Syscall / PGO | `-O3 -g` DWARF5 verified; compiler self-compile & benchmarks profiled (`perf`, `strace`, Peak RSS); `O(N^2)` passes, COW cliffs, and syscall storms eliminated |
+| 16 | **Tooling** | LSP / MCP / REPL / Packaging / Hygiene | Real semantic diagnostics, multi-request EOF/cancel safety, atomic config edits, stripped size & symbol tree-shake audits clean, lockstep spec/docs updated |
 
 ---
 

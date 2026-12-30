@@ -9,7 +9,7 @@ Language implementations routinely look "done" on paper while hiding unwired pas
 1. **Complete** — every advertised feature, flag, pass, backend, stdlib module, and tool is genuinely wired end-to-end from production entrypoints with zero silent stubs or dead code.
 2. **Correct** — sound static checking, exact numerics (`<= 0.5 ULP` `libm`, IEEE-754 specials, arbitrary-precision math, division/modulo/shift semantics), accurate error/exception unwinding, ABI compliance, and bit-identical differential parity.
 3. **Stable** — zero crashes, leaks, use-after-frees, or data races under Valgrind (with custom allocator hints), sanitizers, strict debug runtime guards, traditional/structured fuzzing, and concolic exploration.
-4. **Scalable** — race-free concurrency, deterministic parallel reductions, linear multi-core speedup (`1C -> NC`), and verified `1x -> 8x` algorithmic complexity scaling on hardware PMU counters.
+4. **Scalable** — concentric layer-by-layer `O(n log n)` algorithmic complexity verified from innermost to outermost via `1x -> 8x` benchmark unit tests (`<= 9.5x` cap, so layers compose cleanly as `O((n log n) log(n log n)) ≈ O(n log n)`), plus race-free concurrency, deterministic parallel reductions, and linear multi-core speedup (`1C -> NC`).
 5. **Performant** — competitive with idiomatic bare-metal `gcc`/`clang -O3` C across compile time, stripped binary size, runtime, peak RSS, and retired instructions, validated via bottom-up disassembly comparison, DWARF5 `-O3 -g` profiling, hardware PMU counting, and PGO.
 
 ## Installing & Using as an LLM Skill
