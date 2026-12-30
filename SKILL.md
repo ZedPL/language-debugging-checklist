@@ -1,17 +1,18 @@
 ---
 name: language-debugging-checklist
-description: Rigorous, language-agnostic top-down and bottom-up engineering checklist and execution protocol for auditing, debugging, hardening, benchmarking, and optimizing any programming language implementation (AOT compiler, JIT, bytecode VM, or interpreter) so it is provably complete, correct, stable, scalable, and performant relative to idiomatic bare-metal C. Use whenever building, auditing, debugging, dumping/validating compiler stages, disassembling and comparing against C, fuzzing, memory-checking, benchmarking, profiling, or preparing a programming language compiler, interpreter, runtime, standard library, or toolchain for release.
+description: Rigorous, language-agnostic top-down and bottom-up engineering checklist and execution protocol for auditing, debugging, hardening, benchmarking, and optimizing any programming language implementation (AOT compiler, JIT, bytecode VM, or interpreter) and its standard library so it is provably complete, correct, sound and memory-safe, stable, scalable, and performant relative to idiomatic bare-metal C. Use whenever building, auditing, debugging, probing memory/type/runtime safety and soundness, dumping/validating compiler stages, disassembling and comparing against C, fuzzing, memory-checking, benchmarking, profiling, or preparing a programming language compiler, interpreter, runtime, standard library, or toolchain for release.
 ---
 
 # Language Implementation Verification, Debugging & Optimization Skill
 
-This skill defines a **zero-trust, evidence-driven, two-track (Top-Down + Bottom-Up) protocol** for proving that a programming language implementation (compiler, interpreter, JIT, runtime, standard library, and developer tooling) meets production engineering standards across **five non-negotiable pillars**:
+This skill defines a **zero-trust, evidence-driven, two-track (Top-Down + Bottom-Up) protocol** for proving that a programming language implementation (compiler, interpreter, JIT, runtime, standard library, and developer tooling) meets production engineering standards across **six non-negotiable pillars**:
 
 1. **Completeness** — Does *everything* it is supposed to do (zero unwired dead passes, zero silent stubs, zero toy fallbacks, zero fake CLI/LSP/MCP/stdlib/target claims, exact cross-backend parity).
 2. **Correctness** — Does *nothing* it is not supposed to do (sound static analyses, exact integer/floating-point/library numerics, sound error/exception unwinding, ABI compliance, bit-identical differential parity across backends and vs. C).
-3. **Stability** — Never crashes, leaks, races, deadlocks, or errors when it shouldn't (Valgrind `0/0` with custom allocator client-request hints, sanitizers, strict debug runtime guards, traditional/structured/concolic fuzzing).
-4. **Scalability** — Concentric layer-by-layer $O(n \log n)$ algorithmic scaling (`1x -> 8x <= 9.5x`) from innermost to outermost layers, plus race-free concurrency, deterministic reductions, and strong physical-core speedup (`1C -> 16C+`) when parallel.
-5. **Performance** — Competitive with idiomatic bare-metal `gcc`/`clang -O3` C across compile time, compiled stripped binary size, single- and multi-core runtime, peak RSS, and hardware retired instructions—verified **top-down** (textual debuginfo stage dumps, DWARF5 `-O3 -g`, PMU, syscall/heap profiling, PGO) and **bottom-up** (direct LLM disassembly audit + side-by-side hot-loop disassembly comparison vs. an established C compiler).
+3. **Soundness & Safety** — Proves that **every safety guarantee the language claims is actually enforced**, and **every unsafe surface is tightly bounded and vetted**: zero use-after-free, double-free, use of uninitialized memory, null/wild/misaligned pointer dereference, out-of-bounds reads/writes or unintended/unowned memory access, type confusion, unhandled exceptions, torn concurrent accesses, or hardware-trap `SIGSEGV`/`SIGBUS`/`SIGFPE`/`SIGILL` crashes—verified adversarially even on "safe-by-design" languages.
+4. **Stability** — Never crashes, leaks, races, deadlocks, or errors when it shouldn't (Valgrind `0/0` with custom allocator client-request hints, sanitizers, strict debug runtime guards, guard pages, traditional/structured/concolic fuzzing).
+5. **Scalability** — Concentric layer-by-layer $O(n \log n)$ algorithmic scaling (`1x -> 8x <= 9.5x`) from innermost to outermost layers, plus race-free concurrency, deterministic reductions, and strong physical-core speedup (`1C -> 16C+`) when parallel.
+6. **Performance** — Competitive with idiomatic bare-metal `gcc`/`clang -O3` C across compile time, compiled stripped binary size, single- and multi-core runtime, peak RSS, and hardware retired instructions—verified **top-down** (textual debuginfo stage dumps, DWARF5 `-O3 -g`, PMU, syscall/heap profiling, PGO) and **bottom-up** (direct LLM disassembly audit + side-by-side hot-loop disassembly comparison vs. an established C compiler).
 
 Apply these rules ruthlessly. Treat **every** claim—whether in a README, spec, comment, prior audit, AI summary, or passing unit test—as **unverified until proved by tracing live execution from production entrypoints and running executable checks**.
 
@@ -35,7 +36,7 @@ Across a **large and diverse corpus of tests and benchmarks**, attack the langua
 
 ## 0. Core Operating Laws (Anti-Self-Deception Rules)
 
-Violating any law in Section 0 invalidates audit results. Enforce all eleven unconditionally:
+Violating any law in Section 0 invalidates audit results. Enforce all twelve unconditionally:
 
 1. **Zero-Trust Reachability From Production `main()`:**
    Code that exists in the repository and passes its own isolated unit tests **does not exist** unless it is transitively reachable from a real production entrypoint (`compiler`, `interpreter`, `repl`, `lsp`, `mcp`, `packager`, `playground`) and executes on real user inputs.
@@ -58,7 +59,9 @@ Violating any law in Section 0 invalidates audit results. Enforce all eleven unc
 10. **Fork-Based, One-Bug-Per-PR Remediation & Forensic Reporting:**
     Fix every discovered bug on a dedicated branch in the **user's own forked checkout** of the compiler's (or standard library's) source tree, and file a **small, focused GitHub PR—strictly one PR per unique bug found**—containing the fix, its corresponding red-then-green unit test, a detailed forensic analysis, explicit disclosure of any outstanding uncovered issues, and the top attribution banner `(PR filed by <agent_name> on behalf of <user_name>)`.
 11. **Equal Rigor for the Standard Library:**
-    **Every single rule, phase, and certification gate in this skill applies with the exact same rigor to the language's standard library (and bundled prelude/runtime libraries) as to the compiler or interpreter itself.** Do NOT treat standard library code as second-class: audit every stdlib package line-by-line via multi-vendor cross-review, ban silent stubs and in-memory I/O/crypto/protocol mocks, require near-100% corner-case and phase-change unit test coverage, verify numerical/ULP accuracy against external oracles, fuzz and concolically test parsers/codecs/collections, run Valgrind (`0/0`) and sanitizers across stdlib suites, certify concentric-layer $O(n \log n)$ (`1x -> 8x <= 9.5x`) scaling, compare stdlib performance and hot-loop disassembly side-by-side against idiomatic C (`gcc`/`clang -O3`), and fix every stdlib bug via its own focused fork PR with a Red-Then-Green test.
+    **Every single rule, phase, and certification gate in this skill applies with the exact same rigor to the language's standard library (and bundled prelude/runtime libraries) as to the compiler or interpreter itself.** Do NOT treat standard library code as second-class: audit every stdlib package line-by-line via multi-vendor cross-review, ban silent stubs and in-memory I/O/crypto/protocol mocks, require near-100% corner-case and phase-change unit test coverage, adversarially probe every safety invariant and unsafe/FFI wrapper, verify numerical/ULP accuracy against external oracles, fuzz and concolically test parsers/codecs/collections, run Valgrind (`0/0`) and sanitizers across stdlib suites, certify concentric-layer $O(n \log n)$ (`1x -> 8x <= 9.5x`) scaling, compare stdlib performance and hot-loop disassembly side-by-side against idiomatic C (`gcc`/`clang -O3`), and fix every stdlib bug via its own focused fork PR with a Red-Then-Green test.
+12. **Never Trust "Safe-by-Design" Claims — Prove Every Safety Mechanism & Vet Every Unsafe Surface:**
+    Whether a language claims to be memory-safe/type-safe by design OR exposes explicit unsafe/manual memory features, **safety is NEVER taken on faith**. A "safe" language is only as safe as the actual implementation of its borrow/ownership checker, RC/GC insertion & elision, bounds-check elimination, exhaustiveness/null checker, exception unwinder, optimizer passes, runtime allocator, and stdlib/FFI wrappers—a single compiler or runtime bug turns 100% "safe" user code into silent use-after-free, uninitialized reads, out-of-bounds memory access, type confusion, or `SIGSEGV`. Actively try to **break** every safety mechanism with adversarial corner-case exploit tests, AND inventory and rigorously vet every unsafe escape hatch, raw pointer op, FFI boundary, and inline machine-code blob across the compiler, runtime, and standard library.
 
 ### 0.1 Fork-and-PR Bugfix Submission Workflow (One PR per Unique Bug)
 For **every** unique bug or issue discovered during any phase of this checklist:
@@ -432,11 +435,81 @@ For every benchmark and representative micro-kernel (especially any workload whe
 
 ---
 
-## 9. Phase 9 — Memory Safety, Runtime Integrity & Valgrind Instrumentation
+## 9. Phase 9 — Soundness, Memory/Runtime Safety, Crash Prevention & Valgrind Verification
 
-A language claiming memory safety (or predictable manual/RC/GC memory management) MUST prove **zero memory errors and zero leaks** on both compiled binaries AND the interpreter/compiler itself.
+Whether a language is **safe-by-design** (enforcing safety statically via ownership/borrowing/regions/types/bounds/effects or dynamically via RC/GC/runtime checks) OR exposes **explicit `unsafe`/manual memory constructs**, **every safety mechanism implemented in the compiler, interpreter, runtime, and standard library MUST be adversarially probed and proved sound, and every unsafe area MUST be completely inventoried and hardened**.
 
-### 9.1 Instrument Custom Allocators with Valgrind Client Requests
+Adopt an **exploit-researcher mindset**: deliberately try to construct pure "safe" user programs (and corner-case stdlib/FFI calls) that trigger use-after-free, uninitialized reads, null/invalid dereferences, out-of-bounds/unowned memory access, type confusion, unhandled exceptions, or `SIGSEGV`/`SIGBUS`/`SIGFPE`/`SIGILL`. **Any** safe-code reproducer that causes UB, memory corruption, unintended memory disclosure, or an ungraceful hardware crash is an automatic **P0 soundness defect** requiring a focused fork PR with a Red-Then-Green test (§0.1).
+
+### 9.1 Adversarial Soundness & Safety Probing Matrix (Nine Mandatory Classes)
+Build and execute dedicated corner-case exploit/soundness test suites probing **all nine** safety dimensions across the compiler, optimizer (`-O0` AND `-O3`), interpreter/JIT, runtime, and standard library:
+
+1. **Temporal Memory Safety — Zero Use-After-Free (UAF), Double-Free & Dangling References:**
+   - **RC / Perceus / ARC Elision & Reuse Hazards:** Probe every place where an optimizer inserts, moves, or elides retain/release or reuses an `RC == 1` buffer in-place:
+     * Borrowing a slice, field, or element from a parent container that is simultaneously dropped, overwritten, resized, or COW-cloned in the same expression/loop (`xs = xs.set(i, xs[j])`, `s = s ++ s`, `xs.extend(xs)`, `m = m.set(k, m[k])`).
+     * Reentrant callbacks / closures / iterators mutating a container while holding a live element/key reference or slice view into it.
+     * Early `return`, `break`, `continue`, `match` guards, short-circuit `&&`/`||`, and exception/failure-atom unwind paths either prematurely dropping a live value (**UAF**) or dropping the same slot twice (**double-free**).
+     * Closures capturing heap values (strings, arrays, structs, BigInts) across nested calls, loops, and returned closures—verifying neither premature drop inside helper functions nor missing retain on capture.
+   - **Stack-Frame Escape & Suspension Hazards:** Attempt to return, store in a heap container/global, or capture in a closure any reference, slice, or pointer to a local stack variable, loop-local buffer, or `alloca`/VLA; probe `async`/generator/`yield` state machines holding self-references or borrows across suspension points.
+   - **GC & Compaction Hazards *(if GC-managed)*:** Stress GC triggering on *every* allocation site (`GC_STRESS=1`) to expose missing stack/register roots across safepoints, stale interior pointers invalidated by a moving/compacting collector, missing write/read barriers during incremental/generational marking causing live objects to be swept, and finalizer resurrection.
+   - **Slab / Arena / Freelist Integrity:** Probe freeing an already-freed block, freeing a static/immortal/rodata constant, freeing an interior pointer, slab-class edge sizes, and cross-thread ABA freelist corruption.
+   - **Tagged-Word / NaN-Box / Pointer-Tag Aliasing:** Feed exact reserved heap/BigInt/object/closure tag bit patterns as ordinary user integers, floats, bitwise outputs, shifts, and compile-time constants—proving user data can NEVER be mistaken for a live heap pointer and dereferenced or freed!
+
+2. **Spatial Memory Safety — Zero Out-of-Bounds (OOB) Access & Zero Reading Unintended/Unowned Memory:**
+   - **Boundary Indexing & Slicing:** Probe arrays, slices, strings, byte buffers, bitsets, `@dense` bit-packed arrays, ring buffers, hash tables, and matrices at: `len == 0`, `idx == -1`, `idx == INT_MIN`, `idx == len`, `idx == len + 1`, `idx == cap`, `idx == INT_MAX`, `idx == UINT64_MAX`, `start > end`, negative `len`, and empty slices at `end == len`.
+   - **Integer Overflow in Index, Offset, Slice & Allocation-Size Math:**
+     * `start + count` wrapping past `2^63` or `2^64` so `start + count <= buf.len` spuriously passes a naive bounds check!
+     * `n * elem_size + header_size` overflowing during container/string/buffer allocation (allocating a tiny buffer then copying `n` elements into unowned heap memory!).
+     * Signed/unsigned width mismatches (negative `i32` zero-extended to huge `u64`, or huge `u64` truncated to small positive `i32` bypassing bounds checks).
+   - **Unsound Bounds-Check Elimination (BCE) & Range Proofs:** Try to trick BCE into deleting a needed bounds check via:
+     * Block-dominated (not edge-dominated) branch facts, loop-induction wraparound (`i' = i + 1` crossing `INT_MAX`), unproved `@requires`/`@invariant` contracts, or a container resized/shrunk via an alias or function call between the length check and the access!
+   - **SIMD / Vectorized & Strided Over-Reads / Over-Writes:** Place arrays right at the end of a page next to a `PROT_NONE` guard page and test SIMD/vectorized loops on uneven lengths (`N = 0, 1, W-1, W, W+1`), packed narrow types (`bool`, `u8`, `f16`, `f32`, `@dense` bit-widths straddling 64-bit word boundaries — requiring a `+1` guard word!), and flat-to-tree (`PVec`) COW transitions where a SIMD fast-path might wrongly assume contiguous flat memory!
+   - **UTF-8, C-String & Binary/Wire-Codec Over-Reads:** Test truncated 2/3/4-byte UTF-8 sequences at the exact end of a buffer (next byte unmapped `PROT_NONE`), non-NUL-terminated buffers and interior NUL bytes crossing C FFI, and adversarial binary/TLV/JSON/SQL/Parquet/Arrow payloads with forged lengths (`len = 0xFFFFFFFF`, `offset + len` overflow) trying to read past the buffer into adjacent heap memory.
+   - **No Reading Unintended / Unowned / Stale Memory (Information Disclosure):** Verify struct padding bytes, freed/reused slab slots (which may contain prior secrets or heap pointers!), and over-allocated buffer capacity beyond `len` are NEVER observable from safe code, serialized to disk/network, or compared by raw `memcmp`!
+
+3. **Initialization Safety — Zero Use of Uninitialized Memory:**
+   - **Control-Flow Definite Assignment:** Probe partially initialized local variables, out-parameters, and struct/record fields across every control-flow diamond (`if`/`else`, `match`, loops with 0 iterations, `break`/`continue`, short-circuit `&&`/`||`).
+   - **Partial-Construction Unwind Hazards:** Trigger an error/exception/panic *midway* through constructing a struct, tuple, array, or closure environment; verify destructors/RC-drops ONLY run on the already-initialized prefix—never calling `drop`/`free` on uninitialized stack/heap slots (**instant SIGSEGV**!).
+   - **Heap, Stack & Syscall-Buffer Poisoning:** In debug/sanitizer builds, poison all uninitialized heap/slab allocations (`0xAA`/`0xDE` + `VALGRIND_MAKE_MEM_UNDEFINED`) and stack frames; test every OS syscall wrapper (`read`, `recv`, `readlink`, `stat`, `getrandom`) when the OS returns fewer bytes than the buffer capacity so trailing unwritten bytes are never read or leaked into strings/slices!
+   - **Register/Upper-Lane & Padding Hygiene:** Verify narrow loads (`u8`/`u16`/`u32`) properly zero/sign-extend into full 64-bit registers before comparisons or bit operations, and verify `memcmp`/hashing never reads uninitialized struct padding bytes.
+
+4. **Null, Sentinel & Invalid-Pointer Dereference Safety:**
+   - **Null & Optional Unwrapping:** Probe every nullable/`Option`/empty-variant path, FFI calls returning `NULL` (including on OOM or OS error), uninitialized lazy globals/TLS slots, and large field/index offsets from `NULL` (`NULL + 65536` bypassing page-0 fault!).
+   - **Empty-Container Pointer Safety:** Ensure empty slices/arrays/strings never pass `NULL` (or an unmapped sentinel) to `memcpy`/`memmove`/`memcmp`/FFI functions that treat `NULL` as UB even when `len == 0`.
+   - **Alignment & Canonical-Address Safety:** Test unaligned buffers/slices passed to aligned SIMD loads (`movaps`/`vmovdqa`) or strict-alignment ISAs (ARM64/RV64) and non-canonical 64-bit pointers; verify indirect-call targets, closure code pointers, and vtables cannot be forged or corrupted.
+
+5. **Type Safety, Memory-Layout Soundness & Discriminant Integrity:**
+   - **Variant / Sum-Type Tag Confusion:** Probe multi-variant ADTs mixing zero-payload, scalar-payload, and heap-pointer-payload variants (including same-tag / different-arity constructors and niche-optimized `Option<NonNull>` / `Result` layouts) to ensure no codegen, match, or optimizer pass can misread a scalar as a pointer or corrupt the discriminant!
+   - **Generic & Variance Soundness:** Probe monomorphization cache collisions (`List<i32>` vs `List<u32>`, `Map<int, Str>` vs `Map<Str, int>`), recursive generic types, higher-ranked lifetimes, and mutable-container variance (ensuring a covariant view can never write a supertype/wrong-type element into a typed buffer!).
+   - **Zero-Sized Types (ZSTs) & Extreme Layouts:** Test `[()]`, `struct Empty {}`, 1-byte structs, huge `> 4 KiB` structs, `align(64)` over-aligned structs, and cross-dylib/FFI ABI layout hashes (`ZABI` / `.zed_meta`) so mismatched struct layouts fail closed instead of causing silent field-offset type confusion!
+   - **Validity Invariants:** Prove safe code (and deserializers/FFI) cannot fabricate invalid `bool` (`!= 0, 1`), invalid enum/sum discriminants, invalid UTF-8 inside `Utf8String`, or invalid range-refined integers (`int[1..=10]` holding `0`).
+
+6. **Unhandled Exceptions, Unwinding & Structural-Invariant Safety:**
+   - **Zero Escaping / Swallowed Errors:** Probe checked errors, failure atoms, and exceptions raised inside deeply nested expressions, higher-order callbacks, closures, iterators, dynamic dispatch, and concurrent tasks—verifying none can be silently dropped, leave uninitialized return registers, or unwind across incompatible `extern "C"`/FFI frames!
+   - **Mid-Mutation Invariant Safety:** Raise an error/panic inside a user comparator, hash function, closure, or allocator midway through `sort`, `map.insert`, `vec.extend`, or `struct` update—verifying the container remains structurally valid so subsequent reads or teardown destructors NEVER dereference dangling/uninitialized slots!
+   - **Double-Fault / Destructor-Error Safety:** Probe raising an error or panicking inside a `defer`/`onAbort`/`Drop`/`finally` cleanup handler—must handle deterministically without skipping outer cleanups or corrupting the stack.
+
+7. **Stack, Hardware-Trap & OS-Level Crash (`SIGSEGV`/`SIGBUS`/`SIGFPE`/`SIGILL`) Prevention:**
+   - **Stack Overflow & Stack Probing (`> 4 KiB` Frames):** Test functions with stack frames of `4 KiB`, `16 KiB`, `64 KiB`, and `1 MiB` plus unbounded recursion to verify mandatory stack-probing loops (`__chkstk` / `___chkstk_darwin` / explicit page touch every `4 KiB`) so large frames NEVER jump past the OS guard page into unowned memory (stack clash)!
+   - **Stack Alignment & Red-Zone Discipline:** Verify 16-byte stack alignment before every `call` (including from runtime trampolines, signal handlers, thread entrypoints, and cold stubs) so SIMD instructions inside callees never `SIGSEGV`, and verify SysV 128-byte red-zone safety.
+   - **Zero Unguarded `SIGFPE` / `SIGILL` / `SIGBUS`:**
+     * Explicitly test `INT_MIN / -1`, `INT_MIN % -1`, `x / 0`, and `x % 0` across every width (`i8..i128`, `u8..u128`, BigInt) and every backend (x86-64 `idiv` traps with `SIGFPE` unless explicitly guarded!).
+     * Verify CPU-feature gating before executing AVX2/AVX-512/FMA/BMI2/NEON-crypto/RVV instructions (preventing `SIGILL` on older CPUs), verify every non-returning control-flow path ends with a clean trap (never falling through into adjacent code!), and verify CET `endbr64` / ARM64 `BTI` landing pads on indirect calls.
+     * Verify `W^X` protection (`PROT_READ|PROT_WRITE` never simultaneous with `PROT_EXEC`; JIT transitions strictly `RW -> RX`; GOT/RELRO transitions strictly `RW -> RO`) and never writing to read-only `.rodata` (`SIGSEGV`) or accessing truncated `mmap` regions (`SIGBUS`).
+   - **OOM & Resource-Exhaustion Containment:** Run tests under artificial memory/fd caps (`ulimit -v`, `ulimit -n`, or fault-injecting allocator) to prove allocation failure returns a clean error or deterministic abort—NEVER dereferencing `NULL` or corrupting allocator lists!
+
+8. **Concurrent Memory Safety (No Data Races, No Torn Unions/Slices, Weak-Memory Soundness):**
+   - Probe concurrent access to shared containers, atomic RC transitions, global runtime state (verifying true TLS!), and multi-word values (fat slices `(ptr, len)`, tagged unions `(tag, payload)`, trait objects `(data, vtable)`—a data race tearing `ptr` and `len` breaks spatial memory safety instantly!).
+   - Audit acquire/release/seq-cst memory orderings explicitly on **weakly ordered ISAs (ARM64, RISC-V)**, not just x86-64 TSO!
+
+9. **Explicit Audit & Contained Hardening of Every Unsafe Surface, FFI & Raw Escape Hatch:**
+   - **Complete Unsafe Inventory:** Mechanically enumerate **every** `unsafe` block/function, raw pointer cast/arithmetic, unchecked indexing/transmute, `@foreign`/FFI binding, inline assembly, and raw machine-code emitter across the compiler, runtime, and standard library.
+   - **Minimality, Invariant Documentation & Safe-Wrapper Soundness:** For each unsafe island:
+     * Verify it cannot be replaced with safe code without unacceptable cost.
+     * Require explicit comments stating every precondition relied upon and why the wrapper preserves safety for *all* possible safe-code inputs (including hostile/malformed inputs, zero lengths, `NaN`, reentrant callbacks, and panics!).
+     * Write targeted adversarial unit tests specifically attacking the wrapper's boundary preconditions to prove safe callers cannot induce UB through it.
+
+### 9.2 Instrument Custom Allocators with Valgrind Client Requests
 Standard `valgrind --leak-check=full` is **blind** to use-after-frees, out-of-bounds slab writes, uninitialized reads, and leaks inside custom bump/slab/arena/GC/RC allocators that acquire big pages via `mmap` or `malloc`!
 - Add a compile-time or runtime instrumentation mode (e.g., `--valgrind-slab` / `VALGRIND_HINTS=1`) embedding `<valgrind/valgrind.h>` + `<valgrind/memcheck.h>` client requests (or raw architecture magic-trap sequences for zero-C runtimes):
   - `VALGRIND_MALLOCLIKE_BLOCK(ptr, size, rzB, is_zeroed)` on every slab/arena object allocation.
@@ -444,29 +517,28 @@ Standard `valgrind --leak-check=full` is **blind** to use-after-frees, out-of-bo
   - `VALGRIND_MAKE_MEM_NOACCESS(ptr, size)` on redzones, guard margins, and freed freelist slots (catches slab UAF & intra-slab buffer overflows immediately!).
   - `VALGRIND_MAKE_MEM_UNDEFINED(ptr, size)` on freshly allocated uninitialized payloads (catches uninitialized reads!).
   - `VALGRIND_CREATE_MEMPOOL` / `VALGRIND_MEMPOOL_ALLOC` / `VALGRIND_MEMPOOL_FREE` for region/bump arenas.
-- **Negative Control:** Plant a deliberate 1-byte slab OOB write, a slab UAF, and a 1-object leak; confirm Valgrind with your client-request hooks **catches all three** (`exit 99`).
+- **Negative Controls (Mandatory):** Plant a deliberate 1-byte slab OOB write, a 1-byte slab OOB read, a slab UAF, an uninitialized-payload read, and a 1-object leak; confirm Valgrind with your client-request hooks **catches all five** (`exit 99`).
 
-### 9.2 Strict Debug Runtime Verification Mode (`RT_STRICT=1`)
+### 9.3 Strict Debug Runtime Verification Mode (`RT_STRICT=1`) & Guard-Page Mode
 Build an opt-in strict debug runtime mode enabled across all test runs:
 - **Object Header Magic Cookies & Type Tags:** Validate header magic, object kind, and `rc > 0` on every dereference, `retain`/`dup`, `release`/`drop`, and container op.
+- **Memory Poisoning:** Fill newly allocated uninitialized memory with a recognizable pattern (`0xAA`) and freed memory with a dead pattern (`0xDE`) so UAF and uninitialized reads fail deterministically and visibly.
 - **Bounds & Invariant Checks:** Assert every internal slice/array/map/string index, capacity invariant, and UTF-8 invariant.
 - **Zero-Live-Objects Exit Assertion (`VERIFY_LIVE_ZERO=1`):** At clean process exit (for RC/manual/region runtimes), assert `live_objects() == 0` and `live_bytes() == 0`—catching subtle leaks that process teardown would otherwise hide!
-- **Optional Guard-Page Trap Mode:** Map individual objects ending at an `mprotect(..., PROT_NONE)` page boundary to turn silent 1-byte overreads/overwrites and UAFs into instant deterministic `SIGSEGV`s.
+- **Guard-Page Trap Mode (Electric-Fence / Page-Heap Style):** Provide an opt-in debug mode placing each allocation flush against a trailing (or leading) `mprotect(..., PROT_NONE)` page and marking freed pages `PROT_NONE`—turning silent 1-byte overreads/overwrites, SIMD tail overruns, and UAFs into instant deterministic `SIGSEGV`s!
 
-### 9.3 Run the ENTIRE Test Suite AND Benchmark Suite Under Valgrind & Sanitizers
-- Run every unit test, integration test, compiler self-test, AND **every benchmark program (both compiled AOT executables AND the interpreter/VM!)** under:
+### 9.4 Run the ENTIRE Test Suite, Safety Exploit Suite AND Benchmark Suite Under Valgrind & Sanitizers
+- Run every unit test, soundness/safety exploit test, stdlib test, compiler self-test, AND **every benchmark program (both compiled AOT executables AND the interpreter/VM!)** under:
   ```bash
   valgrind --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
            --track-origins=yes --error-exitcode=99 <binary> <args>
   ```
 - Requirement: **`0 errors from 0 contexts` and `0 bytes definitely/indirectly/possibly/still-reachable leaked` (`0/0`)**.
-- On C/C++/Rust host compilers or runtimes, also run **ASan + UBSan + LSan**, **MSan**, and **TSan** across the full suite.
+- On C/C++/Rust host compilers, runtimes, or FFI layers, also run **ASan + UBSan + LSan**, **MSan** (specifically catches uninitialized memory reads at near-native speed!), and **TSan** across the full suite.
 
-### 9.4 High-Risk Memory-Safety Hotspots to Audit Explicitly
-- **Copy-on-Write (COW) & Reuse (`RC == 1` vs. `RC > 1`):** Self-assignment (`xs = xs.set(i, xs[j])`), nested container aliasing, borrowing a field from a struct that is simultaneously dropped/reused, and `else`/error arms dropping an `RC == 1` object prematurely or leaking a pre-call `dup`.
-- **Flat-to-Boxed Container Transitions:** Ensuring vector/SIMD loads don't assume a flat contiguous buffer tag (`FlatF64`) after an `RC > 1` COW mutation converted the container into a persistent tree (`PVecRoot`)!
-- **IR Ownership Verifier:** Write a mandatory fail-closed IR ownership/RC verifier (`rc_verify`) checking linear ownership conservation (`Owned`/`Borrowed`/`Moved`/`Dead`) across every CFG edge and phi node before codegen.
-- **FFI & Callback Boundaries:** Verify caller-owned vs. callee-borrowed conventions on every `@export` / `@extern` boundary; ensure exported runtime helpers do not drop caller-borrowed arguments.
+### 9.5 Mandatory Compiler IR Ownership & Safety Verifiers
+- **IR Ownership / Lifetime Verifier (`rc_verify` / borrow verifier):** Write a mandatory fail-closed pre-codegen verifier checking linear ownership conservation (`Owned`/`Borrowed`/`Moved`/`Dead`), initialization-before-use, and unwind-path cleanup consistency across every CFG edge and phi node before codegen.
+- **FFI & Callback Boundary Checks:** Verify caller-owned vs. callee-borrowed conventions on every `@export` / `@extern` boundary; ensure exported runtime helpers never drop caller-borrowed arguments or retain dangling pointers to transient caller buffers.
 
 ---
 
@@ -598,21 +670,22 @@ Do NOT declare a language implementation—**including its standard library**—
 | 9 | **Top-Down** | Performance | Deep Profiling (`-O3 -g` DWARF5 / PMU / Syscalls / PGO) | `-O3 -g` DWARF5 verified; compiler self-compile & benchmarks profiled (`perf`, `strace`, Peak RSS); `O(N^2)` passes, COW cliffs, and syscall storms eliminated |
 | 10 | **Bottom-Up** | Correctness | 4-Way C-Baseline Differential Parity | Bit-identical stdout/exit across `C -O3 == Interpreter == AOT -O0 == AOT -O3` (+ cross-ISAs) on all benchmarks & fuzzed corpora |
 | 11 | **Bottom-Up** | Performance | Direct LLM Disasm Audit & C-Compiler Comparison | Emitted disassembly audited directly by LLM AND compared side-by-side vs. `gcc`/`clang -O3` on the same problems; full table of compile time, stripped size, `1C`/`NC` wall time, Peak RSS & PMU |
-| 12 | **Bottom-Up** | Stability | Valgrind (`--valgrind-slab`) & Sanitizers | `0 errors / 0 leaks` (`0/0`) + `live_objects() == 0` + `RT_STRICT=1` across full test suite AND benchmark suite (AOT + interpreter) |
-| 13 | **Bottom-Up** | Correctness | Cross-Backend Parity & Target Execution | All backends audited side-by-side for exact IR/feature completeness; every supported OS/arch/Wasm/MCU/GPU artifact links/validates & executes with identical behavior |
-| 14 | **Bottom-Up** | Correctness | Bootstrap Fixpoint & DDC *(if self-hosted)* | Cross-directory hermetic `sha256(stage2) == sha256(stage3)` AND DDC `sha256(stage2_A) == sha256(stage2_B)` |
-| 15 | **Cross-Cut** | Scalability | Concentric-Layer `O(n log n)` & `1C -> NC` Scaling | Every concentric layer passes `1x -> 8x <= 9.5x` tests (with `O(n^2)` negative controls); parallel workloads are race-free, deterministic, and scale cleanly across physical cores |
-| 16 | **Cross-Cut** | Tooling | LSP / MCP / REPL / Packaging / Hygiene | Real semantic diagnostics, multi-request EOF/cancel safety, atomic config edits, stripped size & symbol tree-shake audits clean, lockstep spec/docs updated |
-| 17 | **Cross-Cut** | Standard Library | Equal-Rigor Stdlib Certification | Entire standard library passes the same zero-stub audit, multi-LLM cross-review, near-100% corner-case & phase-change coverage, Valgrind `0/0`, fuzzing, concentric `O(n log n)` scaling, and C-baseline benchmark/disassembly gates as the compiler |
+| 12 | **Bottom-Up** | Soundness & Safety | Adversarial Safety & Unsafe-Surface Audit | All 9 safety classes (UAF/double-free, OOB/unowned reads, uninit memory, null/wild/unaligned ptrs, type/tag confusion, unhandled exceptions/unwind, stack-probe/`SIGSEGV`/`SIGFPE`/`SIGILL`/`SIGBUS`/OOM, concurrent tearing, and complete `unsafe`/FFI inventory) probed with adversarial corner-case tests — `0` safe-code exploits & `0` unvetted unsafe islands |
+| 13 | **Bottom-Up** | Stability | Valgrind (`--valgrind-slab`), Guard Pages & Sanitizers | `0 errors / 0 leaks` (`0/0`) + `live_objects() == 0` + `RT_STRICT=1` + guard-page/poison checks (+ ASan/UBSan/MSan/TSan where applicable) across full test, safety-exploit, stdlib, and benchmark suites (AOT + interpreter), with all 5 Valgrind negative controls confirmed RED |
+| 14 | **Bottom-Up** | Correctness | Cross-Backend Parity & Target Execution | All backends audited side-by-side for exact IR/feature completeness; every supported OS/arch/Wasm/MCU/GPU artifact links/validates & executes with identical behavior |
+| 15 | **Bottom-Up** | Correctness | Bootstrap Fixpoint & DDC *(if self-hosted)* | Cross-directory hermetic `sha256(stage2) == sha256(stage3)` AND DDC `sha256(stage2_A) == sha256(stage2_B)` |
+| 16 | **Cross-Cut** | Scalability | Concentric-Layer `O(n log n)` & `1C -> NC` Scaling | Every concentric layer passes `1x -> 8x <= 9.5x` tests (with `O(n^2)` negative controls); parallel workloads are race-free, deterministic, and scale cleanly across physical cores |
+| 17 | **Cross-Cut** | Tooling | LSP / MCP / REPL / Packaging / Hygiene | Real semantic diagnostics, multi-request EOF/cancel safety, atomic config edits, stripped size & symbol tree-shake audits clean, lockstep spec/docs updated |
+| 18 | **Cross-Cut** | Standard Library | Equal-Rigor Stdlib Certification | Entire standard library passes the same zero-stub audit, multi-LLM cross-review, near-100% corner-case & phase-change coverage, adversarial soundness/safety & unsafe-wrapper audit, Valgrind `0/0`, fuzzing, concentric `O(n log n)` scaling, and C-baseline benchmark/disassembly gates as the compiler |
 
 ---
 
 ## Quick-Start Execution Order for an LLM Agent
 
 When invoked on a repository, execute **both Top-Down and Bottom-Up tracks** systematically:
-1. **Inventory & Setup Fork:** Locate every production binary `main()`, CLI router, test runner, benchmark suite, and CI/release workflow inside the user's forked checkout; enforce one small focused PR per unique bug (§0.1).
+1. **Inventory & Setup Fork:** Locate every production binary `main()`, CLI router, test runner, benchmark suite, unsafe/FFI surface, and CI/release workflow inside the user's forked checkout; enforce one small focused PR per unique bug (§0.1).
 2. **Top-Down Completeness & Cross-Review (Phases 1–2):** Run production reachability census, multi-LLM cross-review, and near-100% phase-change coverage audit first so you never waste time optimizing dead code.
 3. **Top-Down Increasing-Depth Stage Validation (Phases 3–5):** Dump textual debuginfo stage by stage (lexer → AST → types/proofs → IR → lowering → opt diffs → peephole → codegen) across a diverse test & benchmark corpus, validate every stage with an LLM, and run numerics + fuzzing/concolic torture.
-4. **Bottom-Up Execution, Disassembly & Runtime Hardening (Phases 7–10):** Run the C-baseline benchmark suite, perform direct LLM disassembly audits AND side-by-side disassembly comparisons against `gcc`/`clang -O3`, enforce Valgrind (`--valgrind-slab`) `0/0` across tests and benchmarks, verify cross-backend completeness & target execution, and prove bootstrap fixpoint/DDC.
+4. **Bottom-Up Execution, Disassembly, Soundness/Safety & Runtime Hardening (Phases 7–10):** Run the C-baseline benchmark suite, perform direct LLM disassembly audits AND side-by-side disassembly comparisons against `gcc`/`clang -O3`, execute the 9-class adversarial soundness/safety exploit suite and unsafe/FFI inventory audit, enforce Valgrind (`--valgrind-slab`) `0/0` + guard pages + sanitizers across tests and benchmarks, verify cross-backend completeness & target execution, and prove bootstrap fixpoint/DDC.
 5. **Top-Down Deep Profiling & Concentric Scalability (Phases 6 & 11):** Certify concentric-layer `O(n log n)` (`1x -> 8x <= 9.5x`) and `1C -> 16C+` scaling; profile with DWARF5 `-O3 -g` + `perf` + `strace` + PGO, feeding fixes back through both tracks.
-6. **Tooling & Final Sign-Off (Phase 12):** Harden LSP/MCP/REPL/packaging and present logged evidence for every row of the 17-gate certification scorecard across both the compiler/runtime and the standard library.
+6. **Tooling & Final Sign-Off (Phase 12):** Harden LSP/MCP/REPL/packaging and present logged evidence for every row of the 18-gate certification scorecard across both the compiler/runtime and the standard library.
