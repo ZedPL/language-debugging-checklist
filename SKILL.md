@@ -100,9 +100,16 @@ For **every** advertised language construct, annotation, attribute, syntax form,
   - Do database/storage/wire-format libraries (SQLite, WAL, Parquet, Arrow, Protobuf, HTTP) actually persist to disk / conform to wire specs instead of mutating in-memory arrays or emitting proprietary lookalike bytes?
 - Check browser/WASM playgrounds: inspect binary strings (`strings playground.wasm`) to ensure it is NOT a frozen stale binary from an older compiler or a lookup table returning canned outputs for preset examples!
 
-### 2.4 Real Coverage Gate (Anti-Theater)
-- Run workspace-wide consolidated line/branch/function coverage across **all** production files (excluding tests).
-- Enforce a high per-file threshold (e.g., `>= 95%` lines/functions/regions on core compiler crates/packages) with **zero ignored/skipped tests** hiding failures.
+### 2.4 Real Coverage Gate: Near-100% Coverage, Corner Cases & Phase-Change Boundaries (Anti-Theater)
+- Run workspace-wide consolidated **line, branch, region, and function coverage** across **all** production files (excluding tests).
+- **Near-100% Coverage Requirement:** Drive unit test coverage **as close to `100%` as is reasonable** on every production file (treating `>= 95%` per-file lines/functions/regions as a bare minimum floor, only leaving truly unreachable defensive traps uncovered with explicit justification) with **zero ignored/skipped tests** hiding failures.
+- **Beyond Line Coverage — Corner Cases & Both Sides of Every Behavioral "Phase Change":**
+  Line coverage alone is insufficient—100% of lines can execute while missing critical boundary bugs. Every unit test suite MUST explicitly exercise:
+  - **All corner cases** for the unit's domain (empty `0`, singleton `1`, max/min limits, duplicates, self-aliasing, invalid/malformed inputs, error/unwind paths, non-ASCII/UTF-8 edge cases).
+  - **Inputs strictly on BOTH sides of every behavioral "phase change" (threshold / regime transition)**—always testing at least `threshold - 1`, `threshold`, and `threshold + 1`:
+    - *Numeric / representation transitions:* signed/unsigned/width boundaries (`2^31-1` / `2^31`, `2^62-1` / `2^62`, `2^63-1` / `2^63`), primitive-to-BigInt promotion & demotion, BigInt schoolbook-to-Karatsuba limb thresholds, subnormal-to-normal floats, Payne-Hanek trig range-reduction cutoffs.
+    - *Memory / container transitions:* small-string / inline-buffer vs. heap spill, slab size-class boundaries, `RC == 1` in-place mutation vs. `RC > 1` COW clone, flat contiguous array vs. persistent tree (`PVec`) transition, hash-table load-factor resize/rehash trigger, stack-frame probe (`4 KiB`) boundary, cache hit vs. LRU eviction boundary.
+    - *Compiler / optimizer / runtime transitions:* scalar loop vs. SIMD vectorized loop + uneven tail (`N = W-1, W, W+1`), inlining / unrolling / partial-evaluation size budgets, serial vs. auto-parallelized loop trip-count cutoffs, small-switch branch chain vs. jump-table/LUT threshold, register-allocated vs. spill-to-stack pressure boundary, single-byte ASCII vs. 2/3/4-byte UTF-8 fast/slow paths.
 - Mechanically verify that every test file imports and executes its target production package (anti-shadow-test rule).
 
 ---
@@ -491,7 +498,7 @@ Do NOT declare a language implementation complete, correct, stable, scalable, or
 |---|---|---|---|
 | 1 | **Completeness** | Production `main()` Reachability Audit | Zero silent stubs or unwired advertised passes/features/targets/flags; unimplemented items fail closed cleanly |
 | 2 | **Completeness** | Multi-Vendor Cross-Review | `0` open confirmed P0/P1 findings across independent LLM reviewers after convergence rounds |
-| 3 | **Completeness** | Real Test & Coverage Gate | `0` failed, `0` skipped/ignored tests; high consolidated per-file coverage on real production code; `0` shadow tests |
+| 3 | **Completeness** | Real Test, Near-100% Coverage & Phase-Change Gate | `0` failed, `0` skipped/ignored tests; near-100% per-file line/branch/region coverage on real production code (`0` shadow tests) covering all corner cases and both sides (`T-1, T, T+1`) of every behavioral phase change |
 | 4 | **Correctness** | Red-Then-Green + Negative Controls | Every bug fix has an RTG test; every static check, verifier, and scaling gate has a failing negative control |
 | 5 | **Correctness** | 4-Way Differential Parity | Bit-identical stdout/exit across `C -O3 == Interpreter == AOT -O0 == AOT -O3` (+ cross-ISAs) on all benchmarks & fuzzed corpora |
 | 6 | **Correctness** | Numerics & `libm` Oracle | BigInt tag/RC/algorithm tests pass; IEEE-754 specials & strict FMA pass; `libm` within `<= 0.5 ULP` (or documented bound) vs. MPFR across `0..1e308` |
