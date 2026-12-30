@@ -1,19 +1,35 @@
 ---
 name: language-debugging-checklist
-description: Rigorous, language-agnostic engineering checklist and execution protocol for auditing, debugging, hardening, benchmarking, and optimizing any programming language implementation (AOT compiler, JIT, bytecode VM, or interpreter) so it is provably complete, correct, stable, scalable, and performant relative to idiomatic bare-metal C. Use whenever building, auditing, debugging, fuzzing, memory-checking, benchmarking, profiling, or preparing a programming language compiler, interpreter, runtime, standard library, or toolchain for release.
+description: Rigorous, language-agnostic top-down and bottom-up engineering checklist and execution protocol for auditing, debugging, hardening, benchmarking, and optimizing any programming language implementation (AOT compiler, JIT, bytecode VM, or interpreter) so it is provably complete, correct, stable, scalable, and performant relative to idiomatic bare-metal C. Use whenever building, auditing, debugging, dumping/validating compiler stages, disassembling and comparing against C, fuzzing, memory-checking, benchmarking, profiling, or preparing a programming language compiler, interpreter, runtime, standard library, or toolchain for release.
 ---
 
 # Language Implementation Verification, Debugging & Optimization Skill
 
-This skill defines a **zero-trust, evidence-driven protocol** for proving that a programming language implementation (compiler, interpreter, JIT, runtime, standard library, and developer tooling) meets production engineering standards across **five non-negotiable pillars**:
+This skill defines a **zero-trust, evidence-driven, two-track (Top-Down + Bottom-Up) protocol** for proving that a programming language implementation (compiler, interpreter, JIT, runtime, standard library, and developer tooling) meets production engineering standards across **five non-negotiable pillars**:
 
-1. **Completeness** — Does *everything* it is supposed to do (zero unwired dead passes, zero silent stubs, zero toy fallbacks, zero fake CLI/LSP/MCP/stdlib/target claims).
-2. **Correctness** — Does *nothing* it is not supposed to do (sound static analyses, exact integer/floating-point/library numerics, sound error/exception unwinding, ABI compliance, bit-identical differential parity).
+1. **Completeness** — Does *everything* it is supposed to do (zero unwired dead passes, zero silent stubs, zero toy fallbacks, zero fake CLI/LSP/MCP/stdlib/target claims, exact cross-backend parity).
+2. **Correctness** — Does *nothing* it is not supposed to do (sound static analyses, exact integer/floating-point/library numerics, sound error/exception unwinding, ABI compliance, bit-identical differential parity across backends and vs. C).
 3. **Stability** — Never crashes, leaks, races, deadlocks, or errors when it shouldn't (Valgrind `0/0` with custom allocator client-request hints, sanitizers, strict debug runtime guards, traditional/structured/concolic fuzzing).
-4. **Scalability** — If the language supports parallelism or concurrency, scales cleanly across physical cores (`1C -> 2C -> 4C -> 8C -> 16C+`) with race-free memory safety, deterministic reductions, and verified algorithmic complexity.
-5. **Performance** — Competitive with idiomatic bare-metal `gcc`/`clang -O3` C across compile time, compiled stripped binary size, single- and multi-core runtime, peak RSS, and hardware retired instructions—verified top-down (DWARF5 `-O3 -g`, PMU, syscall/heap profiling, PGO) and bottom-up (side-by-side hot-loop disassembly comparison vs. C).
+4. **Scalability** — Concentric layer-by-layer $O(n \log n)$ algorithmic scaling (`1x -> 8x <= 9.5x`) from innermost to outermost layers, plus race-free concurrency, deterministic reductions, and strong physical-core speedup (`1C -> 16C+`) when parallel.
+5. **Performance** — Competitive with idiomatic bare-metal `gcc`/`clang -O3` C across compile time, compiled stripped binary size, single- and multi-core runtime, peak RSS, and hardware retired instructions—verified **top-down** (textual debuginfo stage dumps, DWARF5 `-O3 -g`, PMU, syscall/heap profiling, PGO) and **bottom-up** (direct LLM disassembly audit + side-by-side hot-loop disassembly comparison vs. an established C compiler).
 
 Apply these rules ruthlessly. Treat **every** claim—whether in a README, spec, comment, prior audit, AI summary, or passing unit test—as **unverified until proved by tracing live execution from production entrypoints and running executable checks**.
+
+---
+
+## Two-Track Architecture: Top-Down vs. Bottom-Up Validation
+
+Across a **large and diverse corpus of tests and benchmarks**, attack the language implementation from **both directions** so they meet cleanly in the middle:
+
+- **Part I — Top-Down Validation (Source → Machine Code, Increasing Levels of Depth):**
+  Start at the source text and descend stage by stage—**lexer → parser/AST → name resolution & type/static checking → IR generation → lowering → optimization passes → peephole optimization → machine IR / register allocation → codegen**—ideally outputting each stage in a **canonical textual debuginfo representation** so an LLM directly inspects and validates every stage's output before moving deeper, reinforced by multi-LLM cross-review, reachability audits, near-100% phase-change unit tests, numerics/fuzzing/concolic verification, and top-down `-O3 -g` DWARF5/PMU/syscall/PGO profiling.
+- **Part II — Bottom-Up Validation (Emitted Binary / Runtime → Root Cause):**
+  Start from the actual compiled executables, object files, and running processes:
+  1. Run a broad **C-baseline benchmark suite** verifying bit-identical outputs, compile time, stripped binary size, runtime, RSS, and hardware PMU counters.
+  2. **Disassemble emitted binaries** and perform BOTH **direct LLM correctness/quality audits** of the emitted instructions AND **side-by-side disassembly comparisons** against an established C compiler (`gcc`/`clang -O3`) solving the exact same problem—tracing every extra instruction, spill, check, or missed vectorization back to its responsible top-down pass.
+  3. Validate live memory safety with **Valgrind allocator hints (`0/0`)** & strict debug runtimes, and execute every cross-compiled backend on its real target/emulator to prove feature completeness and identical cross-platform behavior.
+- **Part III — Scalability, Tooling & Release Certification:**
+  Certify concentric-layer $O(n \log n)$ scaling (`1x -> 8x <= 9.5x`), concurrency/multi-core scaling, interactive LSP/MCP/REPL/packaging hygiene, and sign off every machine-verifiable release gate.
 
 ---
 
@@ -69,6 +85,12 @@ For **every** unique bug or issue discovered during any phase of this checklist:
 
 ---
 
+# PART I — TOP-DOWN VALIDATION (SOURCE → CODEGEN, INCREASING DEPTH)
+
+Top-down validation starts from source programs and walks down every architectural layer of the compiler/interpreter in strictly increasing levels of depth—verifying completeness, static soundness, stage-by-stage textual debuginfo outputs, numerical exactness, fuzzing/concolic resilience, and top-down compiler/benchmark profiles.
+
+---
+
 ## 1. Phase 1 — Multi-Vendor Line-by-Line Critical Cross-Review
 
 Single-model or single-author reviews develop blind spots and rationalize their own shortcuts. Run structured adversarial code review across **multiple independent LLMs** (preferring distinct model vendors/families, or isolated fresh non-editing instances when only one vendor is available):
@@ -90,7 +112,7 @@ Single-model or single-author reviews develop blind spots and rationalize their 
    - Avoid editing code during review; produce a structured report.
 3. **Adjudicate & Verify Every Finding Independently:**
    - Reproduce each P0/P1 claim against the live compiler/runtime (or trace the live call graph from `main()`).
-   - Fix confirmed defects with Red-Then-Green unit tests.
+   - Fix each confirmed unique defect on a clean branch in the user's fork via a focused PR with a Red-Then-Green unit test (§0.1).
 4. **Cross-Pollinate & Iterate Until Convergence:**
    - In Round `N+1`, share the fixes and open issues from Round `N` with all independent reviewers so each model can attack both the new fixes and the other reviewers' blind spots.
    - Stop only when all reviewers pass the work and the set of confirmed open P0/P1 issues converges to zero.
@@ -141,25 +163,48 @@ For **every** advertised language construct, annotation, attribute, syntax form,
 
 ---
 
-## 3. Phase 3 — Frontend, Type System, Static Checker & Corner-Case Matrix
+## 3. Phase 3 — Top-Down Stage-by-Stage Pipeline Validation (Textual Debuginfo Dumps & Corner-Case Matrix)
 
-Systematically construct adversarial positive and negative test cases for every subsystem below. Every error-reporting rule needs a **negative control** proving invalid programs are rejected with an accurate diagnostic and span.
+Across a **large and diverse suite of unit tests and benchmark programs**, validate the entire compiler pipeline **from top to bottom in increasing levels of depth**.
 
-### 3.1 Lexer, Unicode & Literals
+### 3.1 Textual Debuginfo Stage-Dump Protocol (Increasing Depth)
+Ensure the compiler can emit a **clean, deterministic, human- and LLM-readable textual debuginfo dump** (carrying source spans, inferred types, ABI/calling-convention tags, ownership/RC annotations, proof facts, and pass names) at **every** stage of compilation (`--dump-tokens`, `--dump-ast`, `--dump-typed-ast`, `--dump-ir`, `--dump-lowered-ir`, `--dump-ir-after=<pass>`, `--dump-peephole`, `--dump-mir`, `--dump-asm`, `--opt-notes`). Walk through all **8 depths in strict order**, having the LLM validate each stage's textual output before descending to the next:
+
+1. **Depth 1 — Lexer & Token Stream (`--dump-tokens`):**
+   Validate token kinds, exact byte/line/col spans, escaped string/char payloads, numeric literal widths/radices, trivia/comment boundaries, UTF-8 validity, and error recovery tokens.
+2. **Depth 2 — Parser & AST (`--dump-ast`):**
+   Validate operator precedence/associativity, statement vs. expression boundaries, desugarings, attribute attachment, pattern trees, spans, and recovery on malformed inputs.
+3. **Depth 3 — Name Resolution, Typed AST & Static Proof Facts (`--dump-typed-ast` / `--dump-facts`):**
+   Validate canonical module-qualified symbol resolution (zero bare-name collisions), inferred types, generic instantiations, overload selection, coercions, exhaustiveness verdicts, and attached static facts (intervals/ranges, bounds proofs, taint, units, capabilities, linearity, contracts, `@cryptosafe`).
+4. **Depth 4 — High-Level / Canonical IR Generation (`--dump-ir`):**
+   Validate well-formed SSA / CFG / RVSDG structure, exact phi arities & block domination, short-circuit evaluation order, exception/failure-atom unwind edges, closure capture lifting, LIFO cleanup insertion, and RC/ownership annotations (`ir_validate` + `rc_verify`).
+5. **Depth 5 — Lowering (`--dump-lowered-ir`):**
+   Validate smallest-primitive integer carrier selection, struct/union/enum memory layouts & niche packing, scalarized vs. boxed calling-convention lowering, checked-arithmetic / BigInt slow-path lowering, array/slice/map fast-paths, and runtime ABI signatures.
+6. **Depth 6 — Optimization Passes & Fallback Telemetry (`--dump-ir-after=<pass>` & `--opt-notes`):**
+   Inspect before/after textual IR diffs for every active pass (inlining, SROA, LICM, GVN/CSE, DCE, BCE, BigInt elimination, fusion, partial evaluation, vectorization, auto-parallelization, Perceus reuse):
+   - Confirm every transformation **strictly preserves semantics** (including overflow, division by zero, `NaN`/`-0.0`/FMA, aliasing, and ownership!).
+   - Confirm expected optimizations actually **fire** on benchmark kernels (not silently skipped by stale guards or broken pass ordering!).
+   - Audit **Structured Optimizer Fallback Telemetry (`OptFallback` / `--opt-notes`)**: require the compiler to print exact source locations and reasons for every declined optimization (why a loop didn't vectorize/parallelize, why a bounds/BigInt check stayed, why a struct failed SROA or `Unique -> Dynamic` reuse, why fusion/inlining bailed out).
+7. **Depth 7 — Machine IR, Register Allocation & Peephole Optimization (`--dump-mir` / `--dump-peephole`):**
+   Validate instruction selection, virtual-to-physical register assignment, live-range splitting, spill/reload placement, caller/callee-save sets, stack-frame layout & alignment, cold-path outlining, and every machine peephole rewrite (verified by `mop_verify` before byte encoding).
+8. **Depth 8 — Codegen & Object/Binary Emission (`--dump-asm` + relocations + DWARF5):**
+   Validate emitted instructions, symbol visibility/binding, relocation types/addends, `.rodata`/`.data`/`.bss`/metadata sections, and `-O3 -g` DWARF5 line/inline-frame mappings before handing off to Part II bottom-up disassembly.
+
+### 3.2 Lexer, Unicode & Literals (Corner-Case Matrix)
 - Invalid UTF-8 byte sequences (overlong encodings, lone surrogates `U+D800..U+DFFF`, truncated multi-byte sequences, values `> U+10FFFF`), NUL bytes in source and strings, BOMs, CRLF vs. LF vs. CR line endings, EOF without trailing newline.
 - Bidirectional Unicode override/trojan-source characters in identifiers/comments/strings.
 - String/char escapes (`\0`, `\x`, `\u{...}`, raw strings, multi-line strings, nested string interpolation containing quotes/braces/comments).
 - Numeric literals at exact boundaries: `0`, `-0`, `2^31-1`, `-2^31`, `2^62-1`, `2^63-1`, `-2^63`, `2^63`, `2^64-1`, `2^64`, `2^128`, huge `1000`-digit integers, hex/oct/bin with separators, subnormal/overflowing floats (`1e-324`, `1e309`, `1.7976931348623157e308`).
-- Deeply nested comments (if nested comments are supported) and unterminated tokens/strings/comments.
+- Deeply nested comments (if supported) and unterminated tokens/strings/comments.
 
-### 3.2 Parser & Grammar
+### 3.3 Parser & Grammar (Corner-Case Matrix)
 - Operator precedence and associativity (unary minus vs. power/member access/method call, chained comparisons, bitwise vs. equality, short-circuit `&&`/`||`, ternary/`if`-expression, pipeline operators).
 - Statement termination & empty statements (`;`, `;;`, trailing semicolons after block expressions vs. statements, newline sensitivity).
 - Ambiguous constructs: generic `<`/`>` vs. shift `>>` vs. comparison, struct literal vs. block after `if`/`while`/`for`, trailing commas, empty tuples/records/arrays/blocks.
 - Pathological nesting: 1,000+ nested parentheses, blocks, `if/else if` chains, binary expressions, and types (must not stack-overflow the compiler!).
 - Syntax error recovery: malformed input must emit clear diagnostics with accurate spans and never panic, hang, or enter infinite token-reconsumption loops.
 
-### 3.3 Name Resolution, Scoping & Modules
+### 3.4 Name Resolution, Scoping & Modules
 - Variable/type/function/field shadowing across nested scopes, closures, loops, and match arms.
 - Two different modules defining identically named functions, structs, or types (compiler/linker/proof-auditor must NEVER deduplicate by bare unqualified name!).
 - Mutual recursion (functions, types, traits/interfaces), forward references, cyclic imports (clean rejection or proper handling), diamond imports, re-exports, and private visibility enforcement.
@@ -168,7 +213,7 @@ Systematically construct adversarial positive and negative test cases for every 
   - Editing a file's mtime/content, deleting a file, or corrupting a cache file (must fail closed or safely rebuild, never silently serve stale object code or treat corrupt cache as empty success!).
   - Verify incremental builds actually skip parsing/recompiling clean units AND match a clean from-scratch build bit-for-bit.
 
-### 3.4 Type System, Generics & Pattern Matching
+### 3.5 Type System, Generics & Pattern Matching
 - Subtyping, coercion, and width narrowing across primitives (`i8..i128`, `u8..u128`, arbitrary-precision `int`, range-refined `int[lo..=hi]`, `f16..f128`), ensuring narrow/refined types never accidentally box or shadow wider match arms.
 - Generics/polymorphism: nested generics, recursive generic types, trait/interface bounds, higher-ranked functions, closures capturing generic/local variables, monomorphization cache key collisions (e.g., `Vec<i32>` vs. `Vec<u32>`).
 - Sum types / tagged unions / ADTs:
@@ -176,7 +221,7 @@ Systematically construct adversarial positive and negative test cases for every 
   - Nested deep patterns, OR-patterns, guards mutating or referencing moved bindings, wildcard/rest patterns, and exhaustiveness/reachability checking.
 - Structural vs. nominal records/structs, field-order independence, default arguments, optional/named arguments, and method dispatch precedence.
 
-### 3.5 Exception, Error & Failure-Atom Handling
+### 3.6 Exception, Error & Failure-Atom Handling
 - **Propagation Completeness:** Errors/exceptions/failure-atoms raised inside deeply nested calls, loops, comprehensions, closures, higher-order functions (`map`/`filter`/`reduce`), iterators, dynamic dispatch, and FFI callbacks must propagate cleanly without being dropped, overwritten, or corrupted.
 - **Unignorable Error Guarantees:** If the language requires explicit error handling (checked exceptions, `Result`, failure atoms), verify that *every* fallible expression (`a[i]`, `a / b`, `parse`, `io`, etc.) either has a static proof eliminating the failure or forces handling—never silently falling through or swallowing into `0`/`null`.
 - **Bounds & Compound Expressions:** Verify error checks on compound expressions (e.g., `div`/`mod` inside array indices, `if` conditions, default args, match scrutinees) rather than only top-level bindings.
@@ -186,8 +231,8 @@ Systematically construct adversarial positive and negative test cases for every 
 - **Handler Arity & Payload Safety:** Matching/catching an error variant must validate payload type/arity and preserve RC/GC ownership of both the error payload and live locals on the unwind path.
 - **Zero-Crash Boundary Conditions:** Division/modulo by zero, out-of-bounds indexing (negative, `== len`, `INT_MAX`), integer overflow, invalid UTF-8 decoding, stack overflow, and OOM must trigger defined language errors/traps—never UB, SIGSEGV, or heap corruption.
 
-### 3.6 Advanced Static Checks (Ownership, Contracts, Capabilities, Taint, Units, Constant-Time)
-If the language includes static verification passes, audit every single one for **soundness (fail-closed)**:
+### 3.7 Advanced Static Checks (Ownership, Contracts, Capabilities, Taint, Units, Constant-Time)
+If the language includes static verification passes, audit every single one for **soundness (fail-closed)** with negative controls:
 - **Contracts (`@requires`/`@ensures`/`@invariant`):** Never pass `#unknown` as verified! Verify caller obligations at every call site, loop invariant initialization + preservation, and constructor/mutator invariants. Never feed unproved contracts into bounds-check elimination (BCE) or dead-code elimination!
 - **Capabilities / Effects / Purity:** Enumerate *every* side-effecting resource (`fs`, `net`, `stdio`, `env`, `process`, `clock`, `random`, `FFI`, global mutable state, non-termination). Verify transitive enforcement across direct calls, indirect calls/closures, and dynamic libraries.
 - **Taint / Security Labels:** Verify taint propagation through containers, string formatting, slicing, and control flow; enforce `@sink` checks (not hardcoded allowlists of 3 names!) and scope-bound `@sanitizer`s so HTML sanitization never clears SQL taint.
@@ -250,49 +295,11 @@ Numerics bugs are subtle, silently corrupt scientific/ML/financial results, and 
 
 ---
 
-## 5. Phase 5 — Memory Safety, Runtime Integrity & Valgrind Instrumentation
-
-A language claiming memory safety (or predictable manual/RC/GC memory management) MUST prove **zero memory errors and zero leaks** on both compiled binaries AND the interpreter/compiler itself.
-
-### 5.1 Instrument Custom Allocators with Valgrind Client Requests
-Standard `valgrind --leak-check=full` is **blind** to use-after-frees, out-of-bounds slab writes, uninitialized reads, and leaks inside custom bump/slab/arena/GC/RC allocators that acquire big pages via `mmap` or `malloc`!
-- Add a compile-time or runtime instrumentation mode (e.g., `--valgrind-slab` / `VALGRIND_HINTS=1`) embedding `<valgrind/valgrind.h>` + `<valgrind/memcheck.h>` client requests (or raw architecture magic-trap sequences for zero-C runtimes):
-  - `VALGRIND_MALLOCLIKE_BLOCK(ptr, size, rzB, is_zeroed)` on every slab/arena object allocation.
-  - `VALGRIND_FREELIKE_BLOCK(ptr, rzB)` when an object is freed or returned to a freelist.
-  - `VALGRIND_MAKE_MEM_NOACCESS(ptr, size)` on redzones, guard margins, and freed freelist slots (catches slab UAF & intra-slab buffer overflows immediately!).
-  - `VALGRIND_MAKE_MEM_UNDEFINED(ptr, size)` on freshly allocated uninitialized payloads (catches uninitialized reads!).
-  - `VALGRIND_CREATE_MEMPOOL` / `VALGRIND_MEMPOOL_ALLOC` / `VALGRIND_MEMPOOL_FREE` for region/bump arenas.
-- **Negative Control:** Plant a deliberate 1-byte slab OOB write, a slab UAF, and a 1-object leak; confirm Valgrind with your client-request hooks **catches all three** (`exit 99`).
-
-### 5.2 Strict Debug Runtime Verification Mode (`RT_STRICT=1`)
-Build an opt-in strict debug runtime mode enabled across all test runs:
-- **Object Header Magic Cookies & Type Tags:** Validate header magic, object kind, and `rc > 0` on every dereference, `retain`/`dup`, `release`/`drop`, and container op.
-- **Bounds & Invariant Checks:** Assert every internal slice/array/map/string index, capacity invariant, and UTF-8 invariant.
-- **Zero-Live-Objects Exit Assertion (`VERIFY_LIVE_ZERO=1`):** At clean process exit (for RC/manual/region runtimes), assert `live_objects() == 0` and `live_bytes() == 0`—catching subtle leaks that process teardown would otherwise hide!
-- **Optional Guard-Page Trap Mode:** Map individual objects ending at an `mprotect(..., PROT_NONE)` page boundary to turn silent 1-byte overreads/overwrites and UAFs into instant deterministic `SIGSEGV`s.
-
-### 5.3 Run the ENTIRE Test Suite AND Benchmark Suite Under Valgrind & Sanitizers
-- Run every unit test, integration test, compiler self-test, AND **every benchmark program (both compiled AOT executables AND the interpreter/VM!)** under:
-  ```bash
-  valgrind --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
-           --track-origins=yes --error-exitcode=99 <binary> <args>
-  ```
-- Requirement: **`0 errors from 0 contexts` and `0 bytes definitely/indirectly/possibly/still-reachable leaked` (`0/0`)**.
-- On C/C++/Rust host compilers or runtimes, also run **ASan + UBSan + LSan**, **MSan**, and **TSan** across the full suite.
-
-### 5.4 High-Risk Memory-Safety Hotspots to Audit Explicitly
-- **Copy-on-Write (COW) & Reuse (`RC == 1` vs. `RC > 1`):** Self-assignment (`xs = xs.set(i, xs[j])`), nested container aliasing, borrowing a field from a struct that is simultaneously dropped/reused, and `else`/error arms dropping an `RC == 1` object prematurely or leaking a pre-call `dup`.
-- **Flat-to-Boxed Container Transitions:** Ensuring vector/SIMD loads don't assume a flat contiguous buffer tag (`FlatF64`) after an `RC > 1` COW mutation converted the container into a persistent tree (`PVecRoot`)!
-- **IR Ownership Verifier:** Write a mandatory fail-closed IR ownership/RC verifier (`rc_verify`) checking linear ownership conservation (`Owned`/`Borrowed`/`Moved`/`Dead`) across every CFG edge and phi node before codegen.
-- **FFI & Callback Boundaries:** Verify caller-owned vs. callee-borrowed conventions on every `@export` / `@extern` boundary; ensure exported runtime helpers do not drop caller-borrowed arguments.
-
----
-
-## 6. Phase 6 — Traditional Fuzzing, Structured Differential Fuzzing & Concolic Testing
+## 5. Phase 5 — Traditional Fuzzing, Structured Differential Fuzzing & Concolic Testing
 
 Unit tests only test the edge cases humans thought of. Combine **three complementary automated bug-finding engines**:
 
-### 6.1 Coverage-Guided Traditional Fuzzing (Crash & Hang Discovery)
+### 5.1 Coverage-Guided Traditional Fuzzing (Crash & Hang Discovery)
 - Target every untrusted input boundary with coverage-guided fuzzers (libFuzzer / AFL++ / custom coverage fuzzer):
   - Lexer & parser (raw arbitrary bytes → must never crash, OOM, leak, or hang).
   - Formatter (`fmt(fmt(src)) == fmt(src)` idempotence + `parse(fmt(src))` equivalence).
@@ -300,184 +307,28 @@ Unit tests only test the edge cases humans thought of. Combine **three complemen
   - LSP/MCP JSON-RPC framing & incremental document edits.
   - Runtime allocators, BigInt parser, string-to-float parser.
 
-### 6.2 Grammar/AST-Aware Structured Differential Fuzzing (Miscompilation Oracle)
+### 5.2 Grammar/AST-Aware Structured Differential Fuzzing (Miscompilation Oracle)
 Random bytes rarely get past the parser. Build a **type-directed / grammar-aware program generator** producing valid, complex programs containing:
 - Deeply nested loops, `if`/`else`, `match` on multi-variant unions, closures, recursion, early returns, exceptions/failure-atoms, shadowing, structs/records, persistent/mutable arrays & maps, BigInts, IEEE-754 floats, bitwise/div/mod ops, and parallel loops.
 - Run **4-way differential oracle testing** on every generated program:
   $$\text{Reference Interpreter} \equiv \text{Unoptimized (-O0)} \equiv \text{Optimized (-O3)} \equiv \text{Cross-ISA Targets (x64 / ARM64 / RV64 / Wasm)}$$
   Assert **bit-identical stdout, stderr, exit code, and `0/0` Valgrind / `live_objects() == 0`** across all tiers!
-- Minimize any discrepancy automatically (delta debugging / AST shrinking) and commit the minimal reproducer as a permanent Red-Then-Green regression test.
+- Minimize any discrepancy automatically (delta debugging / AST shrinking) and commit the minimal reproducer as a permanent Red-Then-Green regression test (§0.1).
 
-### 6.3 Concolic & SMT-Guided Path Exploration
+### 5.3 Concolic & SMT-Guided Path Exploration
 Coverage fuzzing struggles to penetrate narrow branch conditions (`x == 0x5A45444249000000`, `a * b == c`, deep arithmetic/overflow invariants, complex CFG joins).
 - Apply **concolic execution** (concrete execution paired with symbolic path-constraint collection solved by an SMT solver such as Z3/Bitwuzla) on:
   - Type-checker / range-analysis / bounds-check-elimination / BigInt-elimination predicates (asking the solver: *"find inputs where static analysis claims safe/in-bounds/non-overflow, yet concrete semantics disagree!"*).
   - Division/modulo strength reduction, bit-twiddling peepholes, and algebraic rewrite rules (Translation Validation / Alive2-style equivalence checking: verify $\forall \vec{x}, \text{Pre}(\vec{x}) \implies \text{Old}(\vec{x}) = \text{New}(\vec{x})$ including poison/UB/overflow/NaN!).
   - Runtime boundary logic (slab size-class arithmetic, UTF-8 decoders, binary protocol parsers, BigInt carry/borrow paths).
 
-### 6.4 Mutation Testing & Cache-Poisoning Torture
+### 5.4 Mutation Testing & Cache-Poisoning Torture
 - **Verification / Compiler Mutation:** Deliberately inject faults into emitted IR, `.ir` caches, proof certificates, and dependency graphs (flipping a type tag, mutating an exported signature, dropping a precondition, poisoning a cache entry) and assert `>= 98%` planted-fault kill rate.
 
 ---
 
-## 7. Phase 7 — Backends, Cross-Compilation, ABIs, Linkers & Bootstrap Integrity
+## 6. Phase 6 — Top-Down Deep Profiling with DWARF5 (`-O3 -g`), PMU, Syscalls & PGO
 
-Emitting an object file without executing it on the target ISA/OS hides catastrophic ABI, relocation, and linker bugs. Whenever a compiler ships more than one backend (e.g., x86-64, ARM64, RISC-V, WebAssembly, LLVM/Cranelift, GPU, MCU, bytecode/JIT), backend drift is one of the fastest ways silent miscompilations creep in.
-
-### 7.1 Cross-Backend Feature-Completeness & Identical-Behavior Audit
-Whenever multiple compiler backends exist, **carefully compare EVERY backend side-by-side against the canonical IR / language specification and against every other backend** to prove they are **exactly feature-complete** and produce code with **identical observable behavior** on every target platform:
-- **IR Opcode, Type & Intrinsic Parity Matrix:** Build a complete table of every IR opcode, primitive width (`i8..i128`, `u8..u128`, `f16..f128`), checked/overflow/BigInt op, bitwise/shift/div/mod op, SIMD vector op, tail call, closure/indirect call, FFI call, exception/failure-atom path, atomic/fence, and annotation (`@cryptosafe`, `@approx`, strict FMA) across **all** backends.
-  - Zero silent drops, zero unimplemented opcodes falling through to no-ops/zeros, and zero "naive bridge" fallbacks silently bypassing optimizations or machine verifiers on secondary targets!
-  - If a target hardware class genuinely lacks a capability (e.g., GPU lacking host syscalls or MCU lacking virtual memory), it MUST fail closed with an explicit compile-time diagnostic—never silently emit wrong or stubbed code.
-- **Optimization & Correctness Bugfix Lockstep:** Audit every bug fix and semantic rule landed on the primary backend (e.g., Euclidean `div`/`mod`, BigInt tag checks, `NaN`/`-0.0` `min`/`max`, strict FMA preservation, unsigned comparisons, stack probing, constant-time wiping) to verify the exact same fix is applied across *every* secondary backend.
-- **Identical Cross-Platform Execution Suite:** Compile the **exact same comprehensive semantic + corner-case + numeric + benchmark test suite** through *every* backend, run each emitted artifact on its target platform (native runner, QEMU user/system emulation, Wasmtime, GPU/MCU simulator), and assert **bit-identical stdout, stderr, exit codes, IEEE-754 bit patterns, and error behavior** across every backend and OS!
-
-### 7.2 Target ABI & Machine-Code Verification Checklist
-Audit every supported ISA+OS combination (`x86_64-linux`, `x86_64-macos`, `x86_64-windows`, `aarch64-linux`, `aarch64-macos`, `aarch64-windows`, `riscv64-linux`, `wasm32-wasi`, `wasm32-standalone`, MCU, GPU):
-- **Calling Conventions:**
-  - *System V AMD64:* `rdi, rsi, rdx, rcx, r8, r9`, `xmm0..7`, 16-byte stack alignment before `call`, 128-byte red zone (disable in kernel/interrupts), `sret` hidden pointer, callee-saved `rbx, rbp, r12..r15`.
-  - *Windows x64 (COFF):* `rcx, rdx, r8, r9`, `xmm0..3`, **mandatory 32-byte home/shadow space** allocated by caller, callee-saved **`xmm6..xmm15`** (upper/lower 128-bit!), **`__chkstk` stack probing** for frames `> 4 KiB`! Never allow fallback paths to emit SysV code into a Win64 `.obj`!
-  - *AAPCS64 (Linux/macOS/Windows ARM64):* `x0..x7`, `v0..v7`, **Homogeneous Floating-Point Aggregates (HFA `d0..d3`/`s0..s3`)**, 16-byte `sp` alignment, `x18` platform register reserved on macOS/Windows, stack probing (`___chkstk_darwin` / `__chkstk`), save/restore `x30` (`LR`) in every non-leaf helper or trampoline (forgetting `LR` causes an instant infinite loop!).
-  - *RISC-V LP64D:* `a0..a7`, `fa0..fa7`, 16-byte `sp` alignment, save `ra` across calls, preserve live caller-saved GPRs (`t0..t6`) AND FPRs (`ft0..ft11`) around runtime/cold-stub calls!
-  - *WebAssembly:* Balanced operand stack on every block/branch/inline-opt path, valid `local` types, memory alignment, guarded `trunc` instructions against `NaN`/`±Inf`/overflow traps.
-- **Machine-IR Verifier (`mop_verify`):** Run an automated verifier on emitted machine IR before encoding bytes (checking register classes, live-in/live-out definitions, stack-frame balance, clobber sets, branch targets, and constant-time invariants).
-- **Zero Host-Arch Contamination in Cross Runtimes:** Verify cross-compiled runtime archives contain zero host-architecture machine-code blobs and zero host-OS syscall numbers (Linux `x86_64` syscall numbers differ completely from Linux `aarch64`/`riscv64`, macOS `libSystem`, and Windows Win32!).
-
-### 7.3 Real Execution of Every Cross-Compiled Binary
-- Link full runnable executables (ELF64, Mach-O64 + valid ad-hoc codesign, PE32+ `.exe`, Wasm `.wasm`, MCU firmware) and **actually execute them**:
-  - Host binaries natively + under Valgrind.
-  - Cross Linux binaries (`aarch64`, `riscv64`) under `qemu-aarch64` / `qemu-riscv64` (or real hardware / CI runners).
-  - macOS and Windows binaries on native CI runners (and static `otool`/`llvm-readobj`/`dumpbin`/`codesign --verify` inspection).
-  - Wasm binaries under `wasmtime` / `wasmer` / headless browser.
-  - MCU binaries under `qemu-system-arm` / `qemu-system-riscv32` / `simavr` / Renode.
-  - GPU kernels under real CUDA/Vulkan/SPIR-V validator (`spirv-val`, `ptxas`) + GPU execution.
-- Compare stdout/exit code bit-for-bit against the host reference baseline!
-
-### 7.4 Post-Build Tree-Shaking & Binary Hygiene Audit
-On every shipped executable and stripped user binary, run automated `nm` / `readelf` / `objdump` / `otool` / `strings` audits verifying:
-- **Zero leaked compiler/backend symbols** in user executables or lightweight tools (e.g., an interpreter or user `"Hello, World!"` binary must not drag in backend codegen, optimizers, or unused OS linkers).
-- **Stripped binary size budgets** (e.g., trivial program `< 50 KB` or `< 1 MB` self-contained standalone; track regressions continuously).
-- **Zero hardcoded local build paths, zero `RPATH`/`RUNPATH` leaks, zero stray debug bytes** in `--strip` builds.
-- **Dynamic Libraries & Native ABI Metadata:** If supporting native shared libraries, verify real compiled code (not 4-byte `xor eax,eax; ret` stubs), complete type/effect/ownership metadata sections, W^X memory protection (`PROT_READ|PROT_WRITE` never simultaneous with `PROT_EXEC` — use RELRO/GOT protection), and zero duplicate-runtime heap-split bugs.
-
-### 7.5 Self-Hosting Bootstrap Fixpoint & Diverse Double-Compiling (DDC)
-For self-hosting compilers:
-1. **Pinned Reproducible Seed:** Build from a clean checkout using an explicitly pinned, checksum-verified seed binary/toolchain.
-2. **Hermetic 3-Stage Cross-Directory Fixpoint (`stage2 == stage3`):**
-   - Compile the compiler with `stage1` in directory `ws_a` under hermetic environment (`env -i SOURCE_DATE_EPOCH=0 LC_ALL=C TZ=UTC`) → `stage2.o` / `stage2`.
-   - Compile the exact same source with `stage2` from a **different absolute directory** `ws_b` → `stage3.o` / `stage3`.
-   - Assert **`sha256(stage2.o) == sha256(stage3.o)`** and **`sha256(stage2) == sha256(stage3)`**! (Building from two different directory paths immediately catches absolute-path leaks in debug info, diagnostics, or hashes; also verify `stage2` compiles real user code and isn't a trivial template copy!)
-3. **Diverse Double-Compiling (DDC):**
-   - Build two distinct `stage1` compilers (`stage1_A` via a different host compiler or `-O0`, and `stage1_B` via `-O3`).
-   - Compile the full compiler with both and assert **`sha256(stage2_A.o) == sha256(stage2_B.o)`**.
-4. **Zero-Host-Toolchain Clean-Room Build:** After retiring a bootstrap host language (e.g., C/Rust), verify a fresh clone with that host compiler absent from `PATH` builds and passes all fixpoint and test gates.
-
----
-
-## 8. Phase 8 — Algorithmic & Multi-Core Scalability Verification
-
-Scalability has two orthogonal halves: **asymptotic scalability** (mandatory for *every* language implementation—compiler, runtime, and standard library—even purely single-threaded ones) and **parallel scalability** (required whenever the language or compiler executes across multiple cores).
-
-### 8.1 Concentric Layer-by-Layer Algorithmic Scalability (`O(n log n)` Composition Discipline)
-Do NOT wait until end-to-end benchmarks to discover quadratic blowups. Verify the entire codebase **in concentric layers, strictly from innermost to outermost** (e.g., Layer 0: primitives, interner, allocators, hashing, core collections → Layer 1: lexer, parser, AST/IR builders → Layer 2: resolver, type checker, static analyses → Layer 3: IR optimization passes, register allocator, emitters → Layer 4: whole-workspace compilation, incremental driver, linker, LSP/MCP, stdlib, runtime):
-- **Compositional `O(n log n)` Invariant:** Prove and empirically verify that **every operation in each concentric layer runs in at most $O(n \log n)$ time** (or strictly tighter—$O(1)$, $O(\log n)$, or $O(n)$—where specified). Because quasi-linear bounds compose cleanly across concentric architectural rings,
-  $$O(n \log n) \circ O(n \log n) = O\big((n \log n) \log(n \log n)\big) \approx O(n \log n),$$
-  locking every inner layer to $\le O(n \log n)$ guarantees that outer layers built atop them remain quasi-linear as problem sizes grow—whereas a single unverified $O(n^2)$ helper in an inner ring silently turns outer passes into $O(n^3)$ or $O(n^4)$ cliffs!
-- **Empirical `1x -> 8x` Benchmark Unit Tests (Hard `<= 9.5x` Gate):**
-  For **every** operation in each layer (innermost ring first, certifying ring $k$ before moving to ring $k+1$), write dedicated scaling benchmark unit tests and run them at problem size **`1x`** and **`8x`** (chosen large enough to stay well above fixed startup overhead, with zero setup/teardown noise inside the measured closure, measured via unloaded pinned-core wall time and/or hardware-PMU `RetiredInstructions` + allocated heap bytes):
-  - **`O(n log n)` quasi-linear layer gate:** Performance at `8x` problem size MUST be **no more than `9.5x`** the time/instructions taken at `1x` size (for large $n$, $\frac{8n \log_2(8n)}{n \log_2 n} = 8\left(1 + \frac{3}{\log_2 n}\right) \le 9.5$ once $n \ge 2^{16}$, and easily $\le 9.5\times$ for linear $O(n)$ ops at $\approx 8.0\times$, while an accidental $O(n^2)$ regression explodes to $\approx 64\times$!).
-  - **Tighter per-class budgets when applicable:**
-    - `O(1)` operations: `<= 1.5x` at `8x` size
-    - `O(log n)` operations: `<= 2.0x` at `8x` size
-    - `O(n)` operations: `<= 9.0x` preferred (`<= 9.5x` hard cap) at `8x` size
-    - `O(n log n)` operations: **`<= 9.5x`** hard cap at `8x` size
-    - Zero-allocation fast paths: assert `allocated_bytes == 0`
-  - **Mandatory Negative Controls:** Include an intentional `O(n^2)` control (`~64x` at `8x` input) and an intentional heap-allocating control to prove the scaling harness actually fails closed on violations!
-
-### 8.2 Concurrency, Race Freedom, Thread-Local Storage & Synchronization Audits
-*(Required whenever the language supports threads, tasks, actors, async/await, STM, or automatic parallelization—and also for parallel compiler pipelines!)*
-- **Hunt Every Process-Global Mutable Variable:** Audit the entire runtime and compiler for global static buffers (`errno`, `stat`/`timespec`/`wait4` scratch structs, free lists, RC drop worklists, active-BigInt counters, memo tables, STM transaction slots, PMU structs, arena pointers). Every per-thread scratch state MUST live in **true TLS** (`%fs`/`TPIDR_EL0`/`tp` or `thread_local`) or be synchronized with proper atomics/locks!
-- **Atomic RC & Slab Safety:** If heap values cross threads, verify RC increments/decrements, slab freelists, and table growth (`realloc`/`munmap`) are strictly thread-safe (or prove thread-local ownership statically so shared values use atomic RC while thread-local values stay non-atomic).
-- **Zero Spurious Thread-Creation Storms:** Use a **persistent work-stealing thread pool** (never `clone`/`pthread_create` + 4 MiB `mmap` stack per `parMap` call!), and ensure nested parallelism steals work instead of serializing behind a global lock or deadlocking!
-- **Real Blocking Primitives:** Channels, mutexes, condition variables, STM `retry`, and async reactors MUST block via OS primitives (`futex`/`kqueue`/`WaitOnAddress`/`epoll`/`io_uring`), not busy-spin forever or return mock values.
-- **Strict-IEEE Parallel Reductions:** Never auto-parallelize floating-point `+` or `*` reductions without explicit user opt-in (`@approx`) or deterministic fixed-tree reduction order—because IEEE-754 floating-point addition is NOT associative!
-- **Deterministic Parallel Compilation:** Verify `COMPILER_THREADS=1` and `COMPILER_THREADS=N` produce **bit-identical** object/executable SHA-256 outputs!
-- **Stress & Race Detection:** Run high-contention multi-threaded stress suites under ThreadSanitizer (TSan), Helgrind/DRD, and repeated randomized thread schedules (checking deadlocks, livelocks, lost wakeups, and ABA bugs).
-
-### 8.3 Physical-Core Scaling (`1C -> 2C -> 4C -> 8C -> 16C+`)
-- **Multi-Core Speedup Curves:** Measure parallel workloads pinned to `1, 2, 4, 8, 16` physical cores (disabling SMT/HT interference when measuring physical scaling) and record:
-  - Wall-clock speedup $S(p) = T_1 / T_p$ vs. ideal linear $p$.
-  - Parallel efficiency $E(p) = S(p) / p$.
-  - Hardware-PMU **retired-instruction overhead** $\text{Insns}(p) / \text{Insns}(1)$ (exposes spin-wait waste, excessive stealing, and atomic contention!).
-  - Peak RSS vs. core count (exposes per-thread memory bloat).
-
----
-
-## 9. Phase 9 — Comprehensive C-Baseline Benchmark Suite & Bit-Identical Parity
-
-Never claim a language is "fast" based on 2 microbenchmarks. Build a **broad, realistic, offline benchmark suite in idiomatic bare-metal C**, port every program idiomatically to your language, and measure **all five dimensions** simultaneously.
-
-### 9.1 Required Benchmark Workload Taxonomy
-Cover diverse hardware and compiler stress profiles:
-1. **Tight IEEE-754 Numerics:** e.g., `nbody` (`f64` loops, `sqrt`, register pressure).
-2. **Dense Linear Algebra & Auto-Vectorization:** e.g., `spectral_norm`, `matmul` / `GEMV` (SIMD, FMA, cache locality).
-3. **Allocation, Trees & Memory Management:** e.g., `binary_trees` (millions of short-lived heap nodes stressing RC/GC/slab reuse).
-4. **Branching, SIMD & Bit-Packing:** e.g., `mandelbrot` (escape-time loops, bit packing).
-5. **Combinatorics & Small-Array Mutation:** e.g., `fannkuch_redux` (prefix reversals, branch prediction, in-place array updates / COW elision).
-6. **Hashing, Strings & Sorting:** e.g., `word_freq_hash` (ASCII/UTF-8 tokenization, hash tables, top-K sorting).
-7. **State Machines, Parsing & Switch/LUT Dispatch:** e.g., `json_escape_scan`, binary wire codecs (`protobuf`), regex/log parsers.
-8. **Sparse Graphs & Priority Queues:** e.g., `graph_dijkstra` (CSR graphs, binary heap, indirect indexing).
-9. **Dynamic Programming & Recurrences:** e.g., `levenshtein_dp` (row reuse, bounds-check elision, cache access patterns).
-10. **Startup & Syscall Latency:** e.g., `hello_world` (cold process launch, minimal write, exit).
-11. **Language-Strength & Macro Workloads:** AST evaluators/interpreters, closure pipelines, BigInt/rational math, autodiff/ML training (`microgpt`), multi-protocol networking/DB, Futamura specialization / partial evaluation challenges, and **the compiler compiling itself**!
-
-### 9.2 Fairness & Measurement Discipline
-- **Idiomatic Bare-Metal C Baseline:** Compile C with full standard release flags (e.g., `gcc -O3 -march=native -flto -std=c11` — and match floating-point contraction rules such as `-ffp-contract=off` when comparing strict IEEE-754 modes). Never handicap C!
-- **Idiomatic Target-Language Code:** Write clean, idiomatic code in the target language (no inline assembly cheats or disabled safety checks unless explicitly marked as an unsafe tier).
-- **100% Bit-Identical Output Parity:** Assert exact byte-for-byte (`SHA-256`) stdout parity across:
-  - C `-O3` reference
-  - Target language AOT `-O3`
-  - Target language AOT `-O0`
-  - Target language JIT / Interpreter (also benchmark the interpreter/JIT separately so you track interpreter overhead and memory!)
-- **Unloaded, Pinned-Core Hardware-PMU Measurement:**
-  - Run on an idle machine (no concurrent heavy builds/workers!), pinned to an isolated core (`taskset -c 0`), interleaving C and target-language trials to cancel thermal drift.
-  - Report multi-sample **median and IQR** (never cherry-pick single min runs without dispersion).
-  - Measure ALL 5 metrics for every benchmark:
-    1. **Compile Time** (clean build AND warm incremental build).
-    2. **Compiled Binary Size** (stripped standalone executable bytes).
-    3. **Wall-Clock Runtime** (`1C` AND `1C -> NC` if parallel; plus cold vs. warm JIT, plus interpreter runtime).
-    4. **Peak RSS** (`/usr/bin/time -v` Maximum resident set size, on both AOT and interpreter).
-    5. **Hardware PMU Counters** (`instructions:u`, `cycles:u`, `IPC`, `branch-misses:u`, `cache-misses:u` via `perf stat`).
-- **Memory-Safety Gate on Benchmarks:** Run every benchmark (both AOT binary and interpreter) on its smoke input under **Valgrind `0/0`** (`--leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99`).
-
----
-
-## 10. Phase 10 — Bottom-Up Disassembly Comparison vs. C & Top-Down Deep Profiling
-
-When your language is slower, larger, or uses more RAM than C—or when the compiler itself is slow—**never guess**. Attack from **both directions simultaneously**:
-
-### 10.1 Bottom-Up Analysis: Side-by-Side Disassembly Comparison vs. C
-For every benchmark where `target / C > 1.05x` in wall time, cycles, or retired instructions:
-1. Disassemble the hottest function(s) of **both** the C `-O3` binary and your language's binary side-by-side (`objdump -d -M intel`, `llvm-objdump -d`, `perf annotate`, or reverse-engineering disassembly tools).
-2. Count instructions per inner-loop iteration and categorize every single extra instruction your language emits that C does not:
-   - **Unexpected Boxing / Tagging:** Tagged words, heap-allocated scalars/tuples/records, or slow-path BigInt/overflow checks inside provably bounded loops.
-   - **Redundant Bounds Checks & Tag Checks:** Array bounds checks or container-kind checks not hoisted out of loops (LICM) or eliminated via range proofs.
-   - **Redundant RC / GC Barriers:** Unnecessary `dup`/`drop`, atomic RMWs on thread-local values, or missed `RC == 1` in-place reuse / COW downgrades (e.g., an extra retain causing `RC == 2` cloning on every array `.set()`!).
-   - **Register Pressure & Spills:** Excess stack loads/stores in the inner loop caused by weak register allocation, poor live-range splitting, or unnecessary caller-save spills around cold paths.
-   - **Missed Scalar / Loop Optimizations:** Unhoisted invariants (LICM), missing strength reduction (expensive `idiv` instead of magic multiply/shift), missed inlining, missed SROA (aggregate fields kept in memory instead of registers), missed CSE/GVN/DCE, missed jump-threading or switch LUT generation.
-   - **Missed Vectorization & Hardware Instructions:** Scalar loops where C uses AVX2/AVX-512/NEON/RVV/SIMD128; software loops/calls where hardware `vsqrtsd`/`roundsd`/`popcnt`/`lzcnt`/`tzcnt`/`fma` exist; slow runtime library calls (`exp`/`log`/`sin`) instead of inline/fast paths.
-   - **Cold-Path Placement & Branch Prediction:** Cold trap/overflow/error handlers inline in the hot loop body polluting I-cache instead of outlined to `.text.cold`.
-3. Fix the **root-cause compiler pass** (never hand-hack the benchmark source to hide a compiler weakness!), add a regression test verifying the improved instruction pattern or PMU ratio, and re-disassemble to confirm the extra instructions vanished.
-
-### 10.2 Structured Optimizer Fallback Telemetry (`OptFallback` / `--opt-notes`)
-Instrument your compiler to emit a structured report (`--opt-notes` / `opt-audit`) naming **every declined optimization** with source location and exact reason:
-- Why did a loop fail to auto-vectorize or auto-parallelize?
-- Why did a bounds check or overflow/BigInt check fail to eliminate?
-- Why did a record/struct fail SROA unboxing or in-place reuse (`Unique -> Dynamic` downgrade)?
-- Why did a pipeline fail fusion or a function fail inlining?
-This turns hours of blind assembly hunting into instant root-cause diagnosis.
-
-### 10.3 Top-Down Deep Profiling with DWARF5 / Debug Info (`-O3 -g`)
 Enable emitting full source-line and inlined-frame debug info (**DWARF5** `.debug_line`/`.debug_info` or CodeView/PDB) **on fully optimized `-O3` binaries without perturbing hot `.text` codegen** (plus an optional frame-pointer flag `-fno-omit-frame-pointer` for exact call-stack unwinding). Verify debug info with `readelf --debug-dump=decodedline`, `addr2line`, and `perf annotate -l`.
 
 Then run an **iterative self-compile & benchmark profiling loop** (especially on the compiler compiling itself!):
@@ -508,10 +359,216 @@ Then run an **iterative self-compile & benchmark profiling loop** (especially on
 
 ---
 
-## 11. Phase 11 — Tooling, Interactive Protocols, Packaging & Ecosystem Hardening
+# PART II — BOTTOM-UP VALIDATION (EMITTED BINARY & RUNTIME → ROOT CAUSE)
 
+Bottom-up validation trusts **only what actually lands in the final binary and executes on hardware**. It inspects disassembled machine code directly, compares it instruction-for-instruction against an established C compiler solving the same problem, exercises live memory safety under Valgrind, and proves cross-backend equivalence by executing every target artifact.
+
+---
+
+## 7. Phase 7 — Comprehensive C-Baseline Benchmark Suite & Bit-Identical Parity
+
+Never claim a language is "fast" based on 2 microbenchmarks. Build a **broad, realistic, offline benchmark suite in idiomatic bare-metal C**, port every program idiomatically to your language, and measure **all five dimensions** simultaneously.
+
+### 7.1 Required Benchmark Workload Taxonomy
+Cover diverse hardware and compiler stress profiles:
+1. **Tight IEEE-754 Numerics:** e.g., `nbody` (`f64` loops, `sqrt`, register pressure).
+2. **Dense Linear Algebra & Auto-Vectorization:** e.g., `spectral_norm`, `matmul` / `GEMV` (SIMD, FMA, cache locality).
+3. **Allocation, Trees & Memory Management:** e.g., `binary_trees` (millions of short-lived heap nodes stressing RC/GC/slab reuse).
+4. **Branching, SIMD & Bit-Packing:** e.g., `mandelbrot` (escape-time loops, bit packing).
+5. **Combinatorics & Small-Array Mutation:** e.g., `fannkuch_redux` (prefix reversals, branch prediction, in-place array updates / COW elision).
+6. **Hashing, Strings & Sorting:** e.g., `word_freq_hash` (ASCII/UTF-8 tokenization, hash tables, top-K sorting).
+7. **State Machines, Parsing & Switch/LUT Dispatch:** e.g., `json_escape_scan`, binary wire codecs (`protobuf`), regex/log parsers.
+8. **Sparse Graphs & Priority Queues:** e.g., `graph_dijkstra` (CSR graphs, binary heap, indirect indexing).
+9. **Dynamic Programming & Recurrences:** e.g., `levenshtein_dp` (row reuse, bounds-check elision, cache access patterns).
+10. **Startup & Syscall Latency:** e.g., `hello_world` (cold process launch, minimal write, exit).
+11. **Language-Strength & Macro Workloads:** AST evaluators/interpreters, closure pipelines, BigInt/rational math, autodiff/ML training (`microgpt`), multi-protocol networking/DB, Futamura specialization / partial evaluation challenges, and **the compiler compiling itself**!
+
+### 7.2 Fairness & Measurement Discipline
+- **Idiomatic Bare-Metal C Baseline:** Compile C with full standard release flags (e.g., `gcc -O3 -march=native -flto -std=c11` — and match floating-point contraction rules such as `-ffp-contract=off` when comparing strict IEEE-754 modes). Never handicap C!
+- **Idiomatic Target-Language Code:** Write clean, idiomatic code in the target language (no inline assembly cheats or disabled safety checks unless explicitly marked as an unsafe tier).
+- **100% Bit-Identical Output Parity:** Assert exact byte-for-byte (`SHA-256`) stdout parity across:
+  - C `-O3` reference
+  - Target language AOT `-O3`
+  - Target language AOT `-O0`
+  - Target language JIT / Interpreter (also benchmark the interpreter/JIT separately so you track interpreter overhead and memory!)
+- **Unloaded, Pinned-Core Hardware-PMU Measurement:**
+  - Run on an idle machine (no concurrent heavy builds/workers!), pinned to an isolated core (`taskset -c 0`), interleaving C and target-language trials to cancel thermal drift.
+  - Report multi-sample **median and IQR** (never cherry-pick single min runs without dispersion).
+  - Measure ALL 5 metrics for every benchmark:
+    1. **Compile Time** (clean build AND warm incremental build).
+    2. **Compiled Binary Size** (stripped standalone executable bytes).
+    3. **Wall-Clock Runtime** (`1C` AND `1C -> NC` if parallel; plus cold vs. warm JIT, plus interpreter runtime).
+    4. **Peak RSS** (`/usr/bin/time -v` Maximum resident set size, on both AOT and interpreter).
+    5. **Hardware PMU Counters** (`instructions:u`, `cycles:u`, `IPC`, `branch-misses:u`, `cache-misses:u` via `perf stat`).
+- **Memory-Safety Gate on Benchmarks:** Run every benchmark (both AOT binary and interpreter) on its smoke input under **Valgrind `0/0`** (`--leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99`).
+
+---
+
+## 8. Phase 8 — Bottom-Up Disassembly Validation: Direct LLM Audit & Comparison vs. Established C Compiler
+
+When verifying codegen correctness and performance, **never guess from source alone**. Inspect the emitted machine instructions directly across a broad corpus of unit tests and benchmarks using **both** direct LLM auditing and side-by-side comparison against an established C compiler (`gcc`/`clang -O3`).
+
+### 8.1 Direct LLM Inspection & Correctness Audit of Emitted Disassembly
+Disassemble compiled outputs across all supported ISAs (`objdump -d -M intel`, `llvm-objdump -d`, `readelf -r -S`, `otool -tV`, `wasm-objdump -d`, `spirv-dis`, `cuobjdump`, or reverse-engineering tools) and have an LLM directly read and audit the emitted machine instructions for:
+- **Semantic & Numeric Correctness:** Exact signed vs. unsigned branches/shifts, Euclidean vs. truncating `div`/`mod` sequences, overflow/BigInt tag checks, strict IEEE-754 `NaN`/`-0.0`/FMA instructions (never silently split or reassociated).
+- **ABI & Calling-Convention Integrity:** Prologue/epilogue symmetry, 16-byte stack alignment before calls, Win64 32-byte shadow space & `xmm6..15` saves, AAPCS64 HFA `d0..d3` & `LR` (`x30`) preservation, RV64 `ra` & caller-saved FPR preservation, stack probing (`__chkstk` / `___chkstk_darwin`) on frames `> 4 KiB`.
+- **Exception / Error / Trap & Constant-Time Paths:** Clean unwinding without register/RC corruption, zero secret-dependent branches or table lookups, and full scrubbing of secret registers and stack spill slots on `@cryptosafe` exits.
+- **Codegen Hygiene:** Zero unreachable dead stubs, redundant move chains (`mov rax, rax`), repeated reloads of loop-invariant constants, broken branch targets, or unreferenced relocations.
+
+### 8.2 Side-by-Side Disassembly Comparison vs. Established C Compiler (`gcc`/`clang -O3`)
+For every benchmark and representative micro-kernel (especially any workload where `target / C > 1.05x` in wall time, cycles, retired instructions, or binary size):
+1. Disassemble the hottest function(s) of **both** the established C compiler's `-O3` binary (`gcc` / `clang`) and your language's binary side-by-side for the **exact same problem**.
+2. Count instructions per inner-loop iteration and categorize every single extra instruction your language emits that the C compiler does not:
+   - **Unexpected Boxing / Tagging:** Tagged words, heap-allocated scalars/tuples/records, or slow-path BigInt/overflow checks inside provably bounded loops.
+   - **Redundant Bounds Checks & Tag Checks:** Array bounds checks or container-kind checks not hoisted out of loops (LICM) or eliminated via range proofs.
+   - **Redundant RC / GC Barriers:** Unnecessary `dup`/`drop`, atomic RMWs on thread-local values, or missed `RC == 1` in-place reuse / COW downgrades (e.g., an extra retain causing `RC == 2` cloning on every array `.set()`!).
+   - **Register Pressure & Spills:** Excess stack loads/stores in the inner loop caused by weak register allocation, poor live-range splitting, or unnecessary caller-save spills around cold paths.
+   - **Missed Scalar / Loop Optimizations:** Unhoisted invariants (LICM), missing strength reduction (expensive `idiv` instead of magic multiply/shift), missed inlining, missed SROA (aggregate fields kept in memory instead of registers), missed CSE/GVN/DCE, missed jump-threading or switch LUT generation.
+   - **Missed Vectorization & Hardware Instructions:** Scalar loops where C uses AVX2/AVX-512/NEON/RVV/SIMD128; software loops/calls where hardware `vsqrtsd`/`roundsd`/`popcnt`/`lzcnt`/`tzcnt`/`fma` exist; slow runtime library calls (`exp`/`log`/`sin`) instead of inline/fast paths.
+   - **Cold-Path Placement & Branch Prediction:** Cold trap/overflow/error handlers inline in the hot loop body polluting I-cache instead of outlined to `.text.cold`.
+3. **Close the Loop Back to Top-Down:** Trace each disassembly gap back to the exact top-down stage (lowering, optimization pass, peephole, or register allocator) using §3.1 stage dumps, fix the **root-cause compiler pass** (never hand-hack the benchmark source to hide a compiler weakness!), add a regression test verifying the improved instruction pattern or PMU ratio, and re-disassemble side-by-side against C to confirm the extra instructions vanished.
+
+---
+
+## 9. Phase 9 — Memory Safety, Runtime Integrity & Valgrind Instrumentation
+
+A language claiming memory safety (or predictable manual/RC/GC memory management) MUST prove **zero memory errors and zero leaks** on both compiled binaries AND the interpreter/compiler itself.
+
+### 9.1 Instrument Custom Allocators with Valgrind Client Requests
+Standard `valgrind --leak-check=full` is **blind** to use-after-frees, out-of-bounds slab writes, uninitialized reads, and leaks inside custom bump/slab/arena/GC/RC allocators that acquire big pages via `mmap` or `malloc`!
+- Add a compile-time or runtime instrumentation mode (e.g., `--valgrind-slab` / `VALGRIND_HINTS=1`) embedding `<valgrind/valgrind.h>` + `<valgrind/memcheck.h>` client requests (or raw architecture magic-trap sequences for zero-C runtimes):
+  - `VALGRIND_MALLOCLIKE_BLOCK(ptr, size, rzB, is_zeroed)` on every slab/arena object allocation.
+  - `VALGRIND_FREELIKE_BLOCK(ptr, rzB)` when an object is freed or returned to a freelist.
+  - `VALGRIND_MAKE_MEM_NOACCESS(ptr, size)` on redzones, guard margins, and freed freelist slots (catches slab UAF & intra-slab buffer overflows immediately!).
+  - `VALGRIND_MAKE_MEM_UNDEFINED(ptr, size)` on freshly allocated uninitialized payloads (catches uninitialized reads!).
+  - `VALGRIND_CREATE_MEMPOOL` / `VALGRIND_MEMPOOL_ALLOC` / `VALGRIND_MEMPOOL_FREE` for region/bump arenas.
+- **Negative Control:** Plant a deliberate 1-byte slab OOB write, a slab UAF, and a 1-object leak; confirm Valgrind with your client-request hooks **catches all three** (`exit 99`).
+
+### 9.2 Strict Debug Runtime Verification Mode (`RT_STRICT=1`)
+Build an opt-in strict debug runtime mode enabled across all test runs:
+- **Object Header Magic Cookies & Type Tags:** Validate header magic, object kind, and `rc > 0` on every dereference, `retain`/`dup`, `release`/`drop`, and container op.
+- **Bounds & Invariant Checks:** Assert every internal slice/array/map/string index, capacity invariant, and UTF-8 invariant.
+- **Zero-Live-Objects Exit Assertion (`VERIFY_LIVE_ZERO=1`):** At clean process exit (for RC/manual/region runtimes), assert `live_objects() == 0` and `live_bytes() == 0`—catching subtle leaks that process teardown would otherwise hide!
+- **Optional Guard-Page Trap Mode:** Map individual objects ending at an `mprotect(..., PROT_NONE)` page boundary to turn silent 1-byte overreads/overwrites and UAFs into instant deterministic `SIGSEGV`s.
+
+### 9.3 Run the ENTIRE Test Suite AND Benchmark Suite Under Valgrind & Sanitizers
+- Run every unit test, integration test, compiler self-test, AND **every benchmark program (both compiled AOT executables AND the interpreter/VM!)** under:
+  ```bash
+  valgrind --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
+           --track-origins=yes --error-exitcode=99 <binary> <args>
+  ```
+- Requirement: **`0 errors from 0 contexts` and `0 bytes definitely/indirectly/possibly/still-reachable leaked` (`0/0`)**.
+- On C/C++/Rust host compilers or runtimes, also run **ASan + UBSan + LSan**, **MSan**, and **TSan** across the full suite.
+
+### 9.4 High-Risk Memory-Safety Hotspots to Audit Explicitly
+- **Copy-on-Write (COW) & Reuse (`RC == 1` vs. `RC > 1`):** Self-assignment (`xs = xs.set(i, xs[j])`), nested container aliasing, borrowing a field from a struct that is simultaneously dropped/reused, and `else`/error arms dropping an `RC == 1` object prematurely or leaking a pre-call `dup`.
+- **Flat-to-Boxed Container Transitions:** Ensuring vector/SIMD loads don't assume a flat contiguous buffer tag (`FlatF64`) after an `RC > 1` COW mutation converted the container into a persistent tree (`PVecRoot`)!
+- **IR Ownership Verifier:** Write a mandatory fail-closed IR ownership/RC verifier (`rc_verify`) checking linear ownership conservation (`Owned`/`Borrowed`/`Moved`/`Dead`) across every CFG edge and phi node before codegen.
+- **FFI & Callback Boundaries:** Verify caller-owned vs. callee-borrowed conventions on every `@export` / `@extern` boundary; ensure exported runtime helpers do not drop caller-borrowed arguments.
+
+---
+
+## 10. Phase 10 — Cross-Backend Feature-Completeness, Target ABIs, Linkers & Bootstrap Integrity
+
+Emitting an object file without executing it on the target ISA/OS hides catastrophic ABI, relocation, and linker bugs. Whenever a compiler ships more than one backend (e.g., x86-64, ARM64, RISC-V, WebAssembly, LLVM/Cranelift, GPU, MCU, bytecode/JIT), backend drift is one of the fastest ways silent miscompilations creep in.
+
+### 10.1 Cross-Backend Feature-Completeness & Identical-Behavior Audit
+Whenever multiple compiler backends exist, **carefully compare EVERY backend side-by-side against the canonical IR / language specification and against every other backend** to prove they are **exactly feature-complete** and produce code with **identical observable behavior** on every target platform:
+- **IR Opcode, Type & Intrinsic Parity Matrix:** Build a complete table of every IR opcode, primitive width (`i8..i128`, `u8..u128`, `f16..f128`), checked/overflow/BigInt op, bitwise/shift/div/mod op, SIMD vector op, tail call, closure/indirect call, FFI call, exception/failure-atom path, atomic/fence, and annotation (`@cryptosafe`, `@approx`, strict FMA) across **all** backends.
+  - Zero silent drops, zero unimplemented opcodes falling through to no-ops/zeros, and zero "naive bridge" fallbacks silently bypassing optimizations or machine verifiers on secondary targets!
+  - If a target hardware class genuinely lacks a capability (e.g., GPU lacking host syscalls or MCU lacking virtual memory), it MUST fail closed with an explicit compile-time diagnostic—never silently emit wrong or stubbed code.
+- **Optimization & Correctness Bugfix Lockstep:** Audit every bug fix and semantic rule landed on the primary backend (e.g., Euclidean `div`/`mod`, BigInt tag checks, `NaN`/`-0.0` `min`/`max`, strict FMA preservation, unsigned comparisons, stack probing, constant-time wiping) to verify the exact same fix is applied across *every* secondary backend.
+- **Identical Cross-Platform Execution Suite:** Compile the **exact same comprehensive semantic + corner-case + numeric + benchmark test suite** through *every* backend, run each emitted artifact on its target platform (native runner, QEMU user/system emulation, Wasmtime, GPU/MCU simulator), and assert **bit-identical stdout, stderr, exit codes, IEEE-754 bit patterns, and error behavior** across every backend and OS!
+
+### 10.2 Target ABI & Machine-Code Verification Checklist
+Audit every supported ISA+OS combination (`x86_64-linux`, `x86_64-macos`, `x86_64-windows`, `aarch64-linux`, `aarch64-macos`, `aarch64-windows`, `riscv64-linux`, `wasm32-wasi`, `wasm32-standalone`, MCU, GPU):
+- **Calling Conventions:**
+  - *System V AMD64:* `rdi, rsi, rdx, rcx, r8, r9`, `xmm0..7`, 16-byte stack alignment before `call`, 128-byte red zone (disable in kernel/interrupts), `sret` hidden pointer, callee-saved `rbx, rbp, r12..r15`.
+  - *Windows x64 (COFF):* `rcx, rdx, r8, r9`, `xmm0..3`, **mandatory 32-byte home/shadow space** allocated by caller, callee-saved **`xmm6..xmm15`** (upper/lower 128-bit!), **`__chkstk` stack probing** for frames `> 4 KiB`! Never allow fallback paths to emit SysV code into a Win64 `.obj`!
+  - *AAPCS64 (Linux/macOS/Windows ARM64):* `x0..x7`, `v0..v7`, **Homogeneous Floating-Point Aggregates (HFA `d0..d3`/`s0..s3`)**, 16-byte `sp` alignment, `x18` platform register reserved on macOS/Windows, stack probing (`___chkstk_darwin` / `__chkstk`), save/restore `x30` (`LR`) in every non-leaf helper or trampoline (forgetting `LR` causes an instant infinite loop!).
+  - *RISC-V LP64D:* `a0..a7`, `fa0..fa7`, 16-byte `sp` alignment, save `ra` across calls, preserve live caller-saved GPRs (`t0..t6`) AND FPRs (`ft0..ft11`) around runtime/cold-stub calls!
+  - *WebAssembly:* Balanced operand stack on every block/branch/inline-opt path, valid `local` types, memory alignment, guarded `trunc` instructions against `NaN`/`±Inf`/overflow traps.
+- **Machine-IR Verifier (`mop_verify`):** Run an automated verifier on emitted machine IR before encoding bytes (checking register classes, live-in/live-out definitions, stack-frame balance, clobber sets, branch targets, and constant-time invariants).
+- **Zero Host-Arch Contamination in Cross Runtimes:** Verify cross-compiled runtime archives contain zero host-architecture machine-code blobs and zero host-OS syscall numbers (Linux `x86_64` syscall numbers differ completely from Linux `aarch64`/`riscv64`, macOS `libSystem`, and Windows Win32!).
+
+### 10.3 Real Execution of Every Cross-Compiled Binary
+- Link full runnable executables (ELF64, Mach-O64 + valid ad-hoc codesign, PE32+ `.exe`, Wasm `.wasm`, MCU firmware) and **actually execute them**:
+  - Host binaries natively + under Valgrind.
+  - Cross Linux binaries (`aarch64`, `riscv64`) under `qemu-aarch64` / `qemu-riscv64` (or real hardware / CI runners).
+  - macOS and Windows binaries on native CI runners (and static `otool`/`llvm-readobj`/`dumpbin`/`codesign --verify` inspection).
+  - Wasm binaries under `wasmtime` / `wasmer` / headless browser.
+  - MCU binaries under `qemu-system-arm` / `qemu-system-riscv32` / `simavr` / Renode.
+  - GPU kernels under real CUDA/Vulkan/SPIR-V validator (`spirv-val`, `ptxas`) + GPU execution.
+- Compare stdout/exit code bit-for-bit against the host reference baseline!
+
+### 10.4 Post-Build Tree-Shaking & Binary Hygiene Audit
+On every shipped executable and stripped user binary, run automated `nm` / `readelf` / `objdump` / `otool` / `strings` audits verifying:
+- **Zero leaked compiler/backend symbols** in user executables or lightweight tools (e.g., an interpreter or user `"Hello, World!"` binary must not drag in backend codegen, optimizers, or unused OS linkers).
+- **Stripped binary size budgets** (e.g., trivial program `< 50 KB` or `< 1 MB` self-contained standalone; track regressions continuously).
+- **Zero hardcoded local build paths, zero `RPATH`/`RUNPATH` leaks, zero stray debug bytes** in `--strip` builds.
+- **Dynamic Libraries & Native ABI Metadata:** If supporting native shared libraries, verify real compiled code (not 4-byte `xor eax,eax; ret` stubs), complete type/effect/ownership metadata sections, W^X memory protection (`PROT_READ|PROT_WRITE` never simultaneous with `PROT_EXEC` — use RELRO/GOT protection), and zero duplicate-runtime heap-split bugs.
+
+### 10.5 Self-Hosting Bootstrap Fixpoint & Diverse Double-Compiling (DDC)
+For self-hosting compilers:
+1. **Pinned Reproducible Seed:** Build from a clean checkout using an explicitly pinned, checksum-verified seed binary/toolchain.
+2. **Hermetic 3-Stage Cross-Directory Fixpoint (`stage2 == stage3`):**
+   - Compile the compiler with `stage1` in directory `ws_a` under hermetic environment (`env -i SOURCE_DATE_EPOCH=0 LC_ALL=C TZ=UTC`) → `stage2.o` / `stage2`.
+   - Compile the exact same source with `stage2` from a **different absolute directory** `ws_b` → `stage3.o` / `stage3`.
+   - Assert **`sha256(stage2.o) == sha256(stage3.o)`** and **`sha256(stage2) == sha256(stage3)`**! (Building from two different directory paths immediately catches absolute-path leaks in debug info, diagnostics, or hashes; also verify `stage2` compiles real user code and isn't a trivial template copy!)
+3. **Diverse Double-Compiling (DDC):**
+   - Build two distinct `stage1` compilers (`stage1_A` via a different host compiler or `-O0`, and `stage1_B` via `-O3`).
+   - Compile the full compiler with both and assert **`sha256(stage2_A.o) == sha256(stage2_B.o)`**.
+4. **Zero-Host-Toolchain Clean-Room Build:** After retiring a bootstrap host language (e.g., C/Rust), verify a fresh clone with that host compiler absent from `PATH` builds and passes all fixpoint and test gates.
+
+---
+
+# PART III — SCALABILITY, ECOSYSTEM HARDENING & RELEASE CERTIFICATION
+
+---
+
+## 11. Phase 11 — Algorithmic & Multi-Core Scalability Verification
+
+Scalability has two orthogonal halves: **asymptotic scalability** (mandatory for *every* language implementation—compiler, runtime, and standard library—even purely single-threaded ones) and **parallel scalability** (required whenever the language or compiler executes across multiple cores).
+
+### 11.1 Concentric Layer-by-Layer Algorithmic Scalability (`O(n log n)` Composition Discipline)
+Do NOT wait until end-to-end benchmarks to discover quadratic blowups. Verify the entire codebase **in concentric layers, strictly from innermost to outermost** (e.g., Layer 0: primitives, interner, allocators, hashing, core collections → Layer 1: lexer, parser, AST/IR builders → Layer 2: resolver, type checker, static analyses → Layer 3: IR optimization passes, register allocator, emitters → Layer 4: whole-workspace compilation, incremental driver, linker, LSP/MCP, stdlib, runtime):
+- **Compositional `O(n log n)` Invariant:** Prove and empirically verify that **every operation in each concentric layer runs in at most $O(n \log n)$ time** (or strictly tighter—$O(1)$, $O(\log n)$, or $O(n)$—where specified). Because quasi-linear bounds compose cleanly across concentric architectural rings,
+  $$O(n \log n) \circ O(n \log n) = O\big((n \log n) \log(n \log n)\big) \approx O(n \log n),$$
+  locking every inner layer to $\le O(n \log n)$ guarantees that outer layers built atop them remain quasi-linear as problem sizes grow—whereas a single unverified $O(n^2)$ helper in an inner ring silently turns outer passes into $O(n^3)$ or $O(n^4)$ cliffs!
+- **Empirical `1x -> 8x` Benchmark Unit Tests (Hard `<= 9.5x` Gate):**
+  For **every** operation in each layer (innermost ring first, certifying ring $k$ before moving to ring $k+1$), write dedicated scaling benchmark unit tests and run them at problem size **`1x`** and **`8x`** (chosen large enough to stay well above fixed startup overhead, with zero setup/teardown noise inside the measured closure, measured via unloaded pinned-core wall time and/or hardware-PMU `RetiredInstructions` + allocated heap bytes):
+  - **`O(n log n)` quasi-linear layer gate:** Performance at `8x` problem size MUST be **no more than `9.5x`** the time/instructions taken at `1x` size (for large $n$, $\frac{8n \log_2(8n)}{n \log_2 n} = 8\left(1 + \frac{3}{\log_2 n}\right) \le 9.5$ once $n \ge 2^{16}$, and easily $\le 9.5\times$ for linear $O(n)$ ops at $\approx 8.0\times$, while an accidental $O(n^2)$ regression explodes to $\approx 64\times$!).
+  - **Tighter per-class budgets when applicable:**
+    - `O(1)` operations: `<= 1.5x` at `8x` size
+    - `O(log n)` operations: `<= 2.0x` at `8x` size
+    - `O(n)` operations: `<= 9.0x` preferred (`<= 9.5x` hard cap) at `8x` size
+    - `O(n log n)` operations: **`<= 9.5x`** hard cap at `8x` size
+    - Zero-allocation fast paths: assert `allocated_bytes == 0`
+  - **Mandatory Negative Controls:** Include an intentional `O(n^2)` control (`~64x` at `8x` input) and an intentional heap-allocating control to prove the scaling harness actually fails closed on violations!
+
+### 11.2 Concurrency, Race Freedom, Thread-Local Storage & Synchronization Audits
+*(Required whenever the language supports threads, tasks, actors, async/await, STM, or automatic parallelization—and also for parallel compiler pipelines!)*
+- **Hunt Every Process-Global Mutable Variable:** Audit the entire runtime and compiler for global static buffers (`errno`, `stat`/`timespec`/`wait4` scratch structs, free lists, RC drop worklists, active-BigInt counters, memo tables, STM transaction slots, PMU structs, arena pointers). Every per-thread scratch state MUST live in **true TLS** (`%fs`/`TPIDR_EL0`/`tp` or `thread_local`) or be synchronized with proper atomics/locks!
+- **Atomic RC & Slab Safety:** If heap values cross threads, verify RC increments/decrements, slab freelists, and table growth (`realloc`/`munmap`) are strictly thread-safe (or prove thread-local ownership statically so shared values use atomic RC while thread-local values stay non-atomic).
+- **Zero Spurious Thread-Creation Storms:** Use a **persistent work-stealing thread pool** (never `clone`/`pthread_create` + 4 MiB `mmap` stack per `parMap` call!), and ensure nested parallelism steals work instead of serializing behind a global lock or deadlocking!
+- **Real Blocking Primitives:** Channels, mutexes, condition variables, STM `retry`, and async reactors MUST block via OS primitives (`futex`/`kqueue`/`WaitOnAddress`/`epoll`/`io_uring`), not busy-spin forever or return mock values.
+- **Strict-IEEE Parallel Reductions:** Never auto-parallelize floating-point `+` or `*` reductions without explicit user opt-in (`@approx`) or deterministic fixed-tree reduction order—because IEEE-754 floating-point addition is NOT associative!
+- **Deterministic Parallel Compilation:** Verify `COMPILER_THREADS=1` and `COMPILER_THREADS=N` produce **bit-identical** object/executable SHA-256 outputs!
+- **Stress & Race Detection:** Run high-contention multi-threaded stress suites under ThreadSanitizer (TSan), Helgrind/DRD, and repeated randomized thread schedules (checking deadlocks, livelocks, lost wakeups, and ABA bugs).
+
+### 11.3 Physical-Core Scaling (`1C -> 2C -> 4C -> 8C -> 16C+`)
+- **Multi-Core Speedup Curves:** Measure parallel workloads pinned to `1, 2, 4, 8, 16` physical cores (disabling SMT/HT interference when measuring physical scaling) and record:
+  - Wall-clock speedup $S(p) = T_1 / T_p$ vs. ideal linear $p$.
+  - Parallel efficiency $E(p) = S(p) / p$.
+  - Hardware-PMU **retired-instruction overhead** $\text{Insns}(p) / \text{Insns}(1)$ (exposes spin-wait waste, excessive stealing, and atomic contention!).
+  - Peak RSS vs. core count (exposes per-thread memory bloat).
+
+---
+
+## 12. Phase 12 — Tooling, Ecosystem Hardening & Release Certification Gate
+
+### 12.1 Tooling, Interactive Protocols & Packaging Hardening
 Language adoption fails if editors, REPLs, package managers, or installers break. Audit all non-compiler surfaces:
-
 - **LSP & MCP Interactive Protocols:**
   - Verify multi-request streaming stdio sessions (200+ consecutive requests before clean EOF), request cancellation, partial-line/chunked reads, and strict JSON string escaping (control chars, quotes, backslashes, Unicode).
   - Verify diagnostics run the **real type/semantic checker** (not syntax-only parsing with hardcoded `warning_count: 0`!).
@@ -523,39 +580,36 @@ Language adoption fails if editors, REPLs, package managers, or installers break
   - Verify installed binaries automatically discover the standard library at every platform/package-manager's standard path (Homebrew, apt/deb, rpm, Arch/AUR, Nix, winget/Scoop, npm, Cargo, tarball, VS Code VSIX) with zero manual env vars required.
   - Verify CI builds in clean-room containers/runners with zero stray host dependencies, reproducible timestamps (`SOURCE_DATE_EPOCH`), valid checksums/signatures, and working uninstall/rollback.
 
----
-
-## 12. Phase 12 — Release Certification Gate (Machine-Verifiable Sign-Off Scorecard)
-
+### 12.2 Machine-Verifiable Release Certification Scorecard
 Do NOT declare a language implementation complete, correct, stable, scalable, or performant until **every applicable row** below is checked with logged command output from the final commit:
 
-| # | Pillar | Certification Gate | Pass Criterion |
-|---|---|---|---|
-| 1 | **Completeness** | Production `main()` Reachability Audit | Zero silent stubs or unwired advertised passes/features/targets/flags; unimplemented items fail closed cleanly |
-| 2 | **Completeness** | Multi-Vendor Cross-Review | `0` open confirmed P0/P1 findings across independent LLM reviewers after convergence rounds |
-| 3 | **Completeness** | Real Test, Near-100% Coverage & Phase-Change Gate | `0` failed, `0` skipped/ignored tests; near-100% per-file line/branch/region coverage on real production code (`0` shadow tests) covering all corner cases and both sides (`T-1, T, T+1`) of every behavioral phase change |
-| 4 | **Correctness** | Red-Then-Green, Focused Fork PRs & Negative Controls | Every bug fixed in the user's fork via one small, focused PR per unique bug (`(PR filed by <agent_name> on behalf of <user_name>)`, forensic analysis, outstanding issues, RTG test); every check/gate has a failing negative control |
-| 5 | **Correctness** | 4-Way Differential Parity | Bit-identical stdout/exit across `C -O3 == Interpreter == AOT -O0 == AOT -O3` (+ cross-ISAs) on all benchmarks & fuzzed corpora |
-| 6 | **Correctness** | Numerics & `libm` Oracle | BigInt tag/RC/algorithm tests pass; IEEE-754 specials & strict FMA pass; `libm` within `<= 0.5 ULP` (or documented bound) vs. MPFR across `0..1e308` |
-| 7 | **Correctness** | Error/Exception Unwinding | Every error path preserves LIFO cleanup, accurate payloads, and `0` leaked objects/bytes |
-| 8 | **Correctness** | Cross-Backend Parity & Execution | All compiler backends are audited side-by-side for exact IR/feature completeness, and every supported OS/arch/Wasm/MCU/GPU artifact links/validates and executes with bit-identical behavior |
-| 9 | **Correctness** | Bootstrap Fixpoint & DDC *(if self-hosted)* | Cross-directory hermetic `sha256(stage2) == sha256(stage3)` AND DDC `sha256(stage2_A) == sha256(stage2_B)` |
-| 10 | **Stability** | Valgrind (`--valgrind-slab`) & Sanitizers | `0 errors / 0 leaks` (`0/0`) + `live_objects() == 0` + `RT_STRICT=1` across full test suite AND benchmark suite (AOT + interpreter) |
-| 11 | **Stability** | Fuzzing & Concolic Torture | Zero crashes, hangs, leaks, or differential mismatches across coverage fuzzing, AST differential fuzzing, concolic checks, and cache-poisoning mutation tests |
-| 12 | **Scalability** | Concentric-Layer `O(n log n)` Scaling | Every layer from innermost to outermost passes `1x -> 8x` scaling unit tests (`<= 9.5x` cap; tighter for `O(1)`/`O(log n)`/`O(n)`) with failing `O(n^2)` negative controls |
-| 13 | **Scalability** | Concurrency & `1C -> NC` Scaling *(if parallel)* | Race-free (TLS/atomics/TSan), deterministic parallel builds & float reductions, strong physical-core speedup & parallel efficiency |
-| 14 | **Performance** | C-Baseline Benchmarks & Bottom-Up Disasm | Full benchmark table vs. idiomatic `gcc/clang -O3` C (compile time, stripped binary size, `1C`/`NC` wall time, Peak RSS, PMU instructions/cycles) + hot-loop disassembly audited |
-| 15 | **Performance** | Top-Down DWARF5 / PMU / Syscall / PGO | `-O3 -g` DWARF5 verified; compiler self-compile & benchmarks profiled (`perf`, `strace`, Peak RSS); `O(N^2)` passes, COW cliffs, and syscall storms eliminated |
-| 16 | **Tooling** | LSP / MCP / REPL / Packaging / Hygiene | Real semantic diagnostics, multi-request EOF/cancel safety, atomic config edits, stripped size & symbol tree-shake audits clean, lockstep spec/docs updated |
+| # | Track | Pillar | Certification Gate | Pass Criterion |
+|---|---|---|---|---|
+| 1 | **Top-Down** | Completeness | Production `main()` Reachability Audit | Zero silent stubs or unwired advertised passes/features/targets/flags; unimplemented items fail closed cleanly |
+| 2 | **Top-Down** | Completeness | Multi-Vendor Cross-Review | `0` open confirmed P0/P1 findings across independent LLM reviewers after convergence rounds |
+| 3 | **Top-Down** | Completeness | Near-100% Coverage & Phase-Change Gate | `0` failed/skipped tests; near-100% per-file line/branch/region coverage (`0` shadow tests) covering all corner cases & both sides (`T-1, T, T+1`) of every phase change |
+| 4 | **Top-Down** | Correctness | Red-Then-Green, Focused Fork PRs & Negative Controls | Every bug fixed in user's fork via one focused PR per unique bug (`(PR filed by <agent_name> on behalf of <user_name>)`, forensic analysis, outstanding issues, RTG test); failing negative controls for every gate |
+| 5 | **Top-Down** | Correctness | Stage-by-Stage Textual Debuginfo Validation | Tokens → AST → Typed AST/Proofs → IR → Lowering → Opt Diffs/`OptFallback` → Peephole/MIR → Codegen dumped textually & LLM-validated across diverse tests/benchmarks |
+| 6 | **Top-Down** | Correctness | Numerics & `libm` Oracle | BigInt tag/RC/algorithm tests pass; IEEE-754 specials & strict FMA pass; `libm` within `<= 0.5 ULP` (or documented bound) vs. MPFR across `0..1e308` |
+| 7 | **Top-Down** | Correctness | Error/Exception Unwinding | Every error path preserves LIFO cleanup, accurate payloads, and `0` leaked objects/bytes |
+| 8 | **Top-Down** | Stability | Fuzzing & Concolic Torture | Zero crashes, hangs, leaks, or differential mismatches across coverage fuzzing, AST differential fuzzing, concolic checks, and cache-poisoning mutation tests |
+| 9 | **Top-Down** | Performance | Deep Profiling (`-O3 -g` DWARF5 / PMU / Syscalls / PGO) | `-O3 -g` DWARF5 verified; compiler self-compile & benchmarks profiled (`perf`, `strace`, Peak RSS); `O(N^2)` passes, COW cliffs, and syscall storms eliminated |
+| 10 | **Bottom-Up** | Correctness | 4-Way C-Baseline Differential Parity | Bit-identical stdout/exit across `C -O3 == Interpreter == AOT -O0 == AOT -O3` (+ cross-ISAs) on all benchmarks & fuzzed corpora |
+| 11 | **Bottom-Up** | Performance | Direct LLM Disasm Audit & C-Compiler Comparison | Emitted disassembly audited directly by LLM AND compared side-by-side vs. `gcc`/`clang -O3` on the same problems; full table of compile time, stripped size, `1C`/`NC` wall time, Peak RSS & PMU |
+| 12 | **Bottom-Up** | Stability | Valgrind (`--valgrind-slab`) & Sanitizers | `0 errors / 0 leaks` (`0/0`) + `live_objects() == 0` + `RT_STRICT=1` across full test suite AND benchmark suite (AOT + interpreter) |
+| 13 | **Bottom-Up** | Correctness | Cross-Backend Parity & Target Execution | All backends audited side-by-side for exact IR/feature completeness; every supported OS/arch/Wasm/MCU/GPU artifact links/validates & executes with identical behavior |
+| 14 | **Bottom-Up** | Correctness | Bootstrap Fixpoint & DDC *(if self-hosted)* | Cross-directory hermetic `sha256(stage2) == sha256(stage3)` AND DDC `sha256(stage2_A) == sha256(stage2_B)` |
+| 15 | **Cross-Cut** | Scalability | Concentric-Layer `O(n log n)` & `1C -> NC` Scaling | Every concentric layer passes `1x -> 8x <= 9.5x` tests (with `O(n^2)` negative controls); parallel workloads are race-free, deterministic, and scale cleanly across physical cores |
+| 16 | **Cross-Cut** | Tooling | LSP / MCP / REPL / Packaging / Hygiene | Real semantic diagnostics, multi-request EOF/cancel safety, atomic config edits, stripped size & symbol tree-shake audits clean, lockstep spec/docs updated |
 
 ---
 
 ## Quick-Start Execution Order for an LLM Agent
 
-When invoked on a repository, execute in this order without skipping ahead:
-1. **Inventory & Map Entrypoints:** Locate every production binary `main()`, CLI router, test runner, benchmark suite, and CI/release workflow.
-2. **Run Phase 2 Reachability & Stub Audit First:** Exposing unwired code and silent stubs early prevents wasting time optimizing dead code.
-3. **Run Phase 1 Multi-Vendor Cross-Review + Phase 3/4/5 Correctness & Valgrind Sweep:** Establish a memory-safe, numerically exact, `0/0` Valgrind foundation with Red-Then-Green tests before optimizing.
-4. **Run Phase 6 Fuzzing/Concolic + Phase 7 Cross-Target/Bootstrap Audits:** Lock down soundness, ABIs, and reproducibility.
-5. **Run Phase 8/9/10 C-Baseline Benchmarks, Scaling, Bottom-Up Disassembly & Top-Down Profiling Loops:** Measure on unloaded pinned hardware PMU, inspect side-by-side assembly vs. C, profile with DWARF5 `-O3 -g` + `perf` + `strace`, optimize root causes, re-verify `0/0` Valgrind and bit-identical parity after every wave.
-6. **Run Phase 11 Tooling/Packaging Audit & Sign Off Phase 12 Certification Scorecard:** Present exact commands, raw metrics, and pass/fail evidence for every gate.
+When invoked on a repository, execute **both Top-Down and Bottom-Up tracks** systematically:
+1. **Inventory & Setup Fork:** Locate every production binary `main()`, CLI router, test runner, benchmark suite, and CI/release workflow inside the user's forked checkout; enforce one small focused PR per unique bug (§0.1).
+2. **Top-Down Completeness & Cross-Review (Phases 1–2):** Run production reachability census, multi-LLM cross-review, and near-100% phase-change coverage audit first so you never waste time optimizing dead code.
+3. **Top-Down Increasing-Depth Stage Validation (Phases 3–5):** Dump textual debuginfo stage by stage (lexer → AST → types/proofs → IR → lowering → opt diffs → peephole → codegen) across a diverse test & benchmark corpus, validate every stage with an LLM, and run numerics + fuzzing/concolic torture.
+4. **Bottom-Up Execution, Disassembly & Runtime Hardening (Phases 7–10):** Run the C-baseline benchmark suite, perform direct LLM disassembly audits AND side-by-side disassembly comparisons against `gcc`/`clang -O3`, enforce Valgrind (`--valgrind-slab`) `0/0` across tests and benchmarks, verify cross-backend completeness & target execution, and prove bootstrap fixpoint/DDC.
+5. **Top-Down Deep Profiling & Concentric Scalability (Phases 6 & 11):** Certify concentric-layer `O(n log n)` (`1x -> 8x <= 9.5x`) and `1C -> 16C+` scaling; profile with DWARF5 `-O3 -g` + `perf` + `strace` + PGO, feeding fixes back through both tracks.
+6. **Tooling & Final Sign-Off (Phase 12):** Harden LSP/MCP/REPL/packaging and present logged evidence for every row of the 16-gate certification scorecard.
