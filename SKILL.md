@@ -295,9 +295,17 @@ Coverage fuzzing struggles to penetrate narrow branch conditions (`x == 0x5A4544
 
 ## 7. Phase 7 — Backends, Cross-Compilation, ABIs, Linkers & Bootstrap Integrity
 
-Emitting an object file without executing it on the target ISA/OS hides catastrophic ABI, relocation, and linker bugs.
+Emitting an object file without executing it on the target ISA/OS hides catastrophic ABI, relocation, and linker bugs. Whenever a compiler ships more than one backend (e.g., x86-64, ARM64, RISC-V, WebAssembly, LLVM/Cranelift, GPU, MCU, bytecode/JIT), backend drift is one of the fastest ways silent miscompilations creep in.
 
-### 7.1 Target ABI & Machine-Code Verification Checklist
+### 7.1 Cross-Backend Feature-Completeness & Identical-Behavior Audit
+Whenever multiple compiler backends exist, **carefully compare EVERY backend side-by-side against the canonical IR / language specification and against every other backend** to prove they are **exactly feature-complete** and produce code with **identical observable behavior** on every target platform:
+- **IR Opcode, Type & Intrinsic Parity Matrix:** Build a complete table of every IR opcode, primitive width (`i8..i128`, `u8..u128`, `f16..f128`), checked/overflow/BigInt op, bitwise/shift/div/mod op, SIMD vector op, tail call, closure/indirect call, FFI call, exception/failure-atom path, atomic/fence, and annotation (`@cryptosafe`, `@approx`, strict FMA) across **all** backends.
+  - Zero silent drops, zero unimplemented opcodes falling through to no-ops/zeros, and zero "naive bridge" fallbacks silently bypassing optimizations or machine verifiers on secondary targets!
+  - If a target hardware class genuinely lacks a capability (e.g., GPU lacking host syscalls or MCU lacking virtual memory), it MUST fail closed with an explicit compile-time diagnostic—never silently emit wrong or stubbed code.
+- **Optimization & Correctness Bugfix Lockstep:** Audit every bug fix and semantic rule landed on the primary backend (e.g., Euclidean `div`/`mod`, BigInt tag checks, `NaN`/`-0.0` `min`/`max`, strict FMA preservation, unsigned comparisons, stack probing, constant-time wiping) to verify the exact same fix is applied across *every* secondary backend.
+- **Identical Cross-Platform Execution Suite:** Compile the **exact same comprehensive semantic + corner-case + numeric + benchmark test suite** through *every* backend, run each emitted artifact on its target platform (native runner, QEMU user/system emulation, Wasmtime, GPU/MCU simulator), and assert **bit-identical stdout, stderr, exit codes, IEEE-754 bit patterns, and error behavior** across every backend and OS!
+
+### 7.2 Target ABI & Machine-Code Verification Checklist
 Audit every supported ISA+OS combination (`x86_64-linux`, `x86_64-macos`, `x86_64-windows`, `aarch64-linux`, `aarch64-macos`, `aarch64-windows`, `riscv64-linux`, `wasm32-wasi`, `wasm32-standalone`, MCU, GPU):
 - **Calling Conventions:**
   - *System V AMD64:* `rdi, rsi, rdx, rcx, r8, r9`, `xmm0..7`, 16-byte stack alignment before `call`, 128-byte red zone (disable in kernel/interrupts), `sret` hidden pointer, callee-saved `rbx, rbp, r12..r15`.
@@ -308,7 +316,7 @@ Audit every supported ISA+OS combination (`x86_64-linux`, `x86_64-macos`, `x86_6
 - **Machine-IR Verifier (`mop_verify`):** Run an automated verifier on emitted machine IR before encoding bytes (checking register classes, live-in/live-out definitions, stack-frame balance, clobber sets, branch targets, and constant-time invariants).
 - **Zero Host-Arch Contamination in Cross Runtimes:** Verify cross-compiled runtime archives contain zero host-architecture machine-code blobs and zero host-OS syscall numbers (Linux `x86_64` syscall numbers differ completely from Linux `aarch64`/`riscv64`, macOS `libSystem`, and Windows Win32!).
 
-### 7.2 Real Execution of Every Cross-Compiled Binary
+### 7.3 Real Execution of Every Cross-Compiled Binary
 - Link full runnable executables (ELF64, Mach-O64 + valid ad-hoc codesign, PE32+ `.exe`, Wasm `.wasm`, MCU firmware) and **actually execute them**:
   - Host binaries natively + under Valgrind.
   - Cross Linux binaries (`aarch64`, `riscv64`) under `qemu-aarch64` / `qemu-riscv64` (or real hardware / CI runners).
@@ -318,14 +326,14 @@ Audit every supported ISA+OS combination (`x86_64-linux`, `x86_64-macos`, `x86_6
   - GPU kernels under real CUDA/Vulkan/SPIR-V validator (`spirv-val`, `ptxas`) + GPU execution.
 - Compare stdout/exit code bit-for-bit against the host reference baseline!
 
-### 7.3 Post-Build Tree-Shaking & Binary Hygiene Audit
+### 7.4 Post-Build Tree-Shaking & Binary Hygiene Audit
 On every shipped executable and stripped user binary, run automated `nm` / `readelf` / `objdump` / `otool` / `strings` audits verifying:
 - **Zero leaked compiler/backend symbols** in user executables or lightweight tools (e.g., an interpreter or user `"Hello, World!"` binary must not drag in backend codegen, optimizers, or unused OS linkers).
 - **Stripped binary size budgets** (e.g., trivial program `< 50 KB` or `< 1 MB` self-contained standalone; track regressions continuously).
 - **Zero hardcoded local build paths, zero `RPATH`/`RUNPATH` leaks, zero stray debug bytes** in `--strip` builds.
 - **Dynamic Libraries & Native ABI Metadata:** If supporting native shared libraries, verify real compiled code (not 4-byte `xor eax,eax; ret` stubs), complete type/effect/ownership metadata sections, W^X memory protection (`PROT_READ|PROT_WRITE` never simultaneous with `PROT_EXEC` — use RELRO/GOT protection), and zero duplicate-runtime heap-split bugs.
 
-### 7.4 Self-Hosting Bootstrap Fixpoint & Diverse Double-Compiling (DDC)
+### 7.5 Self-Hosting Bootstrap Fixpoint & Diverse Double-Compiling (DDC)
 For self-hosting compilers:
 1. **Pinned Reproducible Seed:** Build from a clean checkout using an explicitly pinned, checksum-verified seed binary/toolchain.
 2. **Hermetic 3-Stage Cross-Directory Fixpoint (`stage2 == stage3`):**
@@ -503,7 +511,7 @@ Do NOT declare a language implementation complete, correct, stable, scalable, or
 | 5 | **Correctness** | 4-Way Differential Parity | Bit-identical stdout/exit across `C -O3 == Interpreter == AOT -O0 == AOT -O3` (+ cross-ISAs) on all benchmarks & fuzzed corpora |
 | 6 | **Correctness** | Numerics & `libm` Oracle | BigInt tag/RC/algorithm tests pass; IEEE-754 specials & strict FMA pass; `libm` within `<= 0.5 ULP` (or documented bound) vs. MPFR across `0..1e308` |
 | 7 | **Correctness** | Error/Exception Unwinding | Every error path preserves LIFO cleanup, accurate payloads, and `0` leaked objects/bytes |
-| 8 | **Correctness** | Cross-Target Execution | Every supported OS/arch/Wasm/MCU/GPU artifact actually links/validates and executes with verified output |
+| 8 | **Correctness** | Cross-Backend Parity & Execution | All compiler backends are audited side-by-side for exact IR/feature completeness, and every supported OS/arch/Wasm/MCU/GPU artifact links/validates and executes with bit-identical behavior |
 | 9 | **Correctness** | Bootstrap Fixpoint & DDC *(if self-hosted)* | Cross-directory hermetic `sha256(stage2) == sha256(stage3)` AND DDC `sha256(stage2_A) == sha256(stage2_B)` |
 | 10 | **Stability** | Valgrind (`--valgrind-slab`) & Sanitizers | `0 errors / 0 leaks` (`0/0`) + `live_objects() == 0` + `RT_STRICT=1` across full test suite AND benchmark suite (AOT + interpreter) |
 | 11 | **Stability** | Fuzzing & Concolic Torture | Zero crashes, hangs, leaks, or differential mismatches across coverage fuzzing, AST differential fuzzing, concolic checks, and cache-poisoning mutation tests |
