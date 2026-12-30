@@ -1,12 +1,12 @@
 # Language Debugging Checklist
 
-A rigorous, language-agnostic **LLM Agent Skill** ([`SKILL.md`](SKILL.md)) structured into **Top-Down** and **Bottom-Up** verification tracks for auditing, debugging, hardening, benchmarking, and optimizing any programming language implementation—whether AOT-compiled, JIT-compiled, bytecode VM, or tree-walk interpreter.
+A rigorous, language-agnostic **LLM Agent Skill** ([`SKILL.md`](SKILL.md)) structured into **Top-Down** and **Bottom-Up** verification tracks for auditing, debugging, hardening, benchmarking, and optimizing any programming language implementation—whether AOT-compiled, JIT-compiled, bytecode VM, or tree-walk interpreter—**applying the exact same rigor to the language's standard library** as to the compiler and runtime themselves.
 
 ## Two-Track Methodology
 
 - **Part I — Top-Down Pipeline Validation (Source → Codegen, Increasing Depth):** Across a large and diverse set of tests and benchmarks, validates the lexer, parser/AST, resolver/type/static checker, IR generation, lowering, optimization passes (`OptFallback`), peephole optimization, and codegen in increasing levels of depth—outputting canonical textual debuginfo at each stage so the LLM directly validates every stage—alongside multi-LLM cross-review, zero-trust reachability, near-100% phase-change unit tests, numerics/fuzzing/concolic testing, and `-O3 -g` DWARF5/PMU/syscall/PGO deep profiling.
 - **Part II — Bottom-Up Machine-Code, Runtime & C-Baseline Validation (Emitted Output → Root Cause):** Builds and runs a diverse idiomatic `gcc`/`clang -O3` C benchmark suite ported to the new language (verifying bit-identical output, compile time, stripped binary size, `1C`/`NC` runtime, peak RSS, and PMU counters), performs **both direct LLM disassembly audits and side-by-side disassembly comparisons against the established C compiler** on the same problems, enforces Valgrind `0/0` (with custom allocator hints) across tests and benchmarks, and compares all backends side-by-side for exact feature completeness and identical cross-platform execution.
-- **Part III — Scalability, Ecosystem Hardening & Release Certification:** Verifies concentric layer-by-layer $O(n \log n)$ algorithmic scaling (`1x -> 8x <= 9.5x`, innermost to outermost), concurrency & multi-core scaling (`1C -> 16C+`), LSP/MCP/REPL/packaging safety, and a 16-gate machine-verifiable certification scorecard.
+- **Part III — Scalability, Ecosystem Hardening & Release Certification:** Verifies concentric layer-by-layer $O(n \log n)$ algorithmic scaling (`1x -> 8x <= 9.5x`, innermost to outermost), concurrency & multi-core scaling (`1C -> 16C+`), LSP/MCP/REPL/packaging safety, equal-rigor standard library verification, and a 17-gate machine-verifiable certification scorecard.
 
 ## Five Pillars
 
@@ -28,5 +28,5 @@ Then ask your LLM agent to execute the **full Top-Down + Bottom-Up certification
 
 ## Contents
 
-- **[`SKILL.md`](SKILL.md)** — The complete executable LLM skill: operating laws, fork-and-PR workflow, Top-Down & Bottom-Up 12-phase audit and optimization protocol, subsystem corner-case matrices, disassembly/benchmark/profiling methodologies, and 16-gate certification scorecard.
+- **[`SKILL.md`](SKILL.md)** — The complete executable LLM skill: operating laws (applying equal rigor to the standard library), fork-and-PR workflow, Top-Down & Bottom-Up 12-phase audit and optimization protocol, subsystem corner-case matrices, disassembly/benchmark/profiling methodologies, and 17-gate certification scorecard.
 - **[`LICENSE`](LICENSE)** — License terms.

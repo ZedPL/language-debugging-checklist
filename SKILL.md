@@ -35,7 +35,7 @@ Across a **large and diverse corpus of tests and benchmarks**, attack the langua
 
 ## 0. Core Operating Laws (Anti-Self-Deception Rules)
 
-Violating any law in Section 0 invalidates audit results. Enforce all ten unconditionally:
+Violating any law in Section 0 invalidates audit results. Enforce all eleven unconditionally:
 
 1. **Zero-Trust Reachability From Production `main()`:**
    Code that exists in the repository and passes its own isolated unit tests **does not exist** unless it is transitively reachable from a real production entrypoint (`compiler`, `interpreter`, `repl`, `lsp`, `mcp`, `packager`, `playground`) and executes on real user inputs.
@@ -56,7 +56,9 @@ Violating any law in Section 0 invalidates audit results. Enforce all ten uncond
 9. **Spec, Implementation, Tooling & Docs in Lockstep:**
    Every syntax, semantic, ABI, or CLI change MUST update the language spec, parser/checker/codegen, formatter, LSP/syntax highlighter, AI/MCP authoring prompts, tests, and user documentation in the same wave.
 10. **Fork-Based, One-Bug-Per-PR Remediation & Forensic Reporting:**
-    Fix every discovered bug on a dedicated branch in the **user's own forked checkout** of the compiler's source tree, and file a **small, focused GitHub PR—strictly one PR per unique bug found**—containing the fix, its corresponding red-then-green unit test, a detailed forensic analysis, explicit disclosure of any outstanding uncovered issues, and the top attribution banner `(PR filed by <agent_name> on behalf of <user_name>)`.
+    Fix every discovered bug on a dedicated branch in the **user's own forked checkout** of the compiler's (or standard library's) source tree, and file a **small, focused GitHub PR—strictly one PR per unique bug found**—containing the fix, its corresponding red-then-green unit test, a detailed forensic analysis, explicit disclosure of any outstanding uncovered issues, and the top attribution banner `(PR filed by <agent_name> on behalf of <user_name>)`.
+11. **Equal Rigor for the Standard Library:**
+    **Every single rule, phase, and certification gate in this skill applies with the exact same rigor to the language's standard library (and bundled prelude/runtime libraries) as to the compiler or interpreter itself.** Do NOT treat standard library code as second-class: audit every stdlib package line-by-line via multi-vendor cross-review, ban silent stubs and in-memory I/O/crypto/protocol mocks, require near-100% corner-case and phase-change unit test coverage, verify numerical/ULP accuracy against external oracles, fuzz and concolically test parsers/codecs/collections, run Valgrind (`0/0`) and sanitizers across stdlib suites, certify concentric-layer $O(n \log n)$ (`1x -> 8x <= 9.5x`) scaling, compare stdlib performance and hot-loop disassembly side-by-side against idiomatic C (`gcc`/`clang -O3`), and fix every stdlib bug via its own focused fork PR with a Red-Then-Green test.
 
 ### 0.1 Fork-and-PR Bugfix Submission Workflow (One PR per Unique Bug)
 For **every** unique bug or issue discovered during any phase of this checklist:
@@ -581,7 +583,7 @@ Language adoption fails if editors, REPLs, package managers, or installers break
   - Verify CI builds in clean-room containers/runners with zero stray host dependencies, reproducible timestamps (`SOURCE_DATE_EPOCH`), valid checksums/signatures, and working uninstall/rollback.
 
 ### 12.2 Machine-Verifiable Release Certification Scorecard
-Do NOT declare a language implementation complete, correct, stable, scalable, or performant until **every applicable row** below is checked with logged command output from the final commit:
+Do NOT declare a language implementation—**including its standard library**—complete, correct, stable, scalable, or performant until **every applicable row** below is checked with logged command output from the final commit across both the compiler/runtime AND the standard library:
 
 | # | Track | Pillar | Certification Gate | Pass Criterion |
 |---|---|---|---|---|
@@ -601,6 +603,7 @@ Do NOT declare a language implementation complete, correct, stable, scalable, or
 | 14 | **Bottom-Up** | Correctness | Bootstrap Fixpoint & DDC *(if self-hosted)* | Cross-directory hermetic `sha256(stage2) == sha256(stage3)` AND DDC `sha256(stage2_A) == sha256(stage2_B)` |
 | 15 | **Cross-Cut** | Scalability | Concentric-Layer `O(n log n)` & `1C -> NC` Scaling | Every concentric layer passes `1x -> 8x <= 9.5x` tests (with `O(n^2)` negative controls); parallel workloads are race-free, deterministic, and scale cleanly across physical cores |
 | 16 | **Cross-Cut** | Tooling | LSP / MCP / REPL / Packaging / Hygiene | Real semantic diagnostics, multi-request EOF/cancel safety, atomic config edits, stripped size & symbol tree-shake audits clean, lockstep spec/docs updated |
+| 17 | **Cross-Cut** | Standard Library | Equal-Rigor Stdlib Certification | Entire standard library passes the same zero-stub audit, multi-LLM cross-review, near-100% corner-case & phase-change coverage, Valgrind `0/0`, fuzzing, concentric `O(n log n)` scaling, and C-baseline benchmark/disassembly gates as the compiler |
 
 ---
 
@@ -612,4 +615,4 @@ When invoked on a repository, execute **both Top-Down and Bottom-Up tracks** sys
 3. **Top-Down Increasing-Depth Stage Validation (Phases 3–5):** Dump textual debuginfo stage by stage (lexer → AST → types/proofs → IR → lowering → opt diffs → peephole → codegen) across a diverse test & benchmark corpus, validate every stage with an LLM, and run numerics + fuzzing/concolic torture.
 4. **Bottom-Up Execution, Disassembly & Runtime Hardening (Phases 7–10):** Run the C-baseline benchmark suite, perform direct LLM disassembly audits AND side-by-side disassembly comparisons against `gcc`/`clang -O3`, enforce Valgrind (`--valgrind-slab`) `0/0` across tests and benchmarks, verify cross-backend completeness & target execution, and prove bootstrap fixpoint/DDC.
 5. **Top-Down Deep Profiling & Concentric Scalability (Phases 6 & 11):** Certify concentric-layer `O(n log n)` (`1x -> 8x <= 9.5x`) and `1C -> 16C+` scaling; profile with DWARF5 `-O3 -g` + `perf` + `strace` + PGO, feeding fixes back through both tracks.
-6. **Tooling & Final Sign-Off (Phase 12):** Harden LSP/MCP/REPL/packaging and present logged evidence for every row of the 16-gate certification scorecard.
+6. **Tooling & Final Sign-Off (Phase 12):** Harden LSP/MCP/REPL/packaging and present logged evidence for every row of the 17-gate certification scorecard across both the compiler/runtime and the standard library.
