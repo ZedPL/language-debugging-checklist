@@ -20,7 +20,7 @@ Point your agent harness at [`SKILL.md`](SKILL.md) (or copy/symlink this reposit
 git clone https://github.com/ZedPL/language-debugging-checklist.git
 ```
 
-Then ask your LLM agent to execute either the **full 12-phase certification audit** or a targeted phase (e.g., *Completeness Audit*, *Numerics Verification*, *Valgrind + Sanitizers Sweep*, *C-Baseline Benchmarks + Bottom-Up Disassembly*, or *DWARF5 + PMU + PGO Profiling*) against your language repository, requiring every finding to be backed by reproducible commands, Red-Then-Green regression tests, and machine-verifiable exit gates.
+Then ask your LLM agent to execute either the **full 12-phase certification audit** or a targeted phase (e.g., *Completeness Audit*, *Numerics Verification*, *Valgrind + Sanitizers Sweep*, *C-Baseline Benchmarks + Bottom-Up Disassembly*, or *DWARF5 + PMU + PGO Profiling*) against a forked checkout of your language repository. Every discovered bug is fixed in the user's fork and submitted as a small, focused GitHub PR—one per unique bug—with a corresponding Red-Then-Green unit test, forensic root-cause report, outstanding-issues notes, and the top attribution banner `(PR filed by <agent_name> on behalf of <user_name>)`.
 
 ## Contents
 

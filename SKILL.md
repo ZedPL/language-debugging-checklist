@@ -19,12 +19,12 @@ Apply these rules ruthlessly. Treat **every** claim—whether in a README, spec,
 
 ## 0. Core Operating Laws (Anti-Self-Deception Rules)
 
-Violating any law in Section 0 invalidates audit results. Enforce all nine unconditionally:
+Violating any law in Section 0 invalidates audit results. Enforce all ten unconditionally:
 
 1. **Zero-Trust Reachability From Production `main()`:**
    Code that exists in the repository and passes its own isolated unit tests **does not exist** unless it is transitively reachable from a real production entrypoint (`compiler`, `interpreter`, `repl`, `lsp`, `mcp`, `packager`, `playground`) and executes on real user inputs.
-2. **Mandatory Red-Then-Green (RTG) Regression Tests:**
-   Every bug fix MUST ship with a focused automated test that is first observed **RED** (failing for the exact root cause before the fix) and then observed **GREEN** (passing after the fix). Never mark a bug fixed without witnessing the failure first.
+2. **Mandatory Red-Then-Green (RTG) Regression Test for Every Bug:**
+   Whenever any bug or issue is found, write a new focused automated unit test that is first observed **RED** (failing for the exact root cause before the fix) and then observed **GREEN** (passing after the fix). Never mark a bug fixed or file a PR without witnessing the RED failure first and including that test alongside the fix.
 3. **Negative Controls Prove Every Check Can Fail:**
    Every static check, type/contract/capability verifier, runtime sanitizer, Valgrind check, tree-shake audit, and performance/complexity scaling gate MUST have a negative control input that provably triggers a failure/rejection. A gate that always passes is broken.
 4. **Anti-Shadow-Test Rule:**
@@ -39,6 +39,33 @@ Violating any law in Section 0 invalidates audit results. Enforce all nine uncon
    Fix reachability, tree-shaking, and static analysis architecturally (e.g., partial evaluation + call-graph reachability from `main()` conditioned on target OS/arch) rather than piling up brittle exception allowlists.
 9. **Spec, Implementation, Tooling & Docs in Lockstep:**
    Every syntax, semantic, ABI, or CLI change MUST update the language spec, parser/checker/codegen, formatter, LSP/syntax highlighter, AI/MCP authoring prompts, tests, and user documentation in the same wave.
+10. **Fork-Based, One-Bug-Per-PR Remediation & Forensic Reporting:**
+    Fix every discovered bug on a dedicated branch in the **user's own forked checkout** of the compiler's source tree, and file a **small, focused GitHub PR—strictly one PR per unique bug found**—containing the fix, its corresponding red-then-green unit test, a detailed forensic analysis, explicit disclosure of any outstanding uncovered issues, and the top attribution banner `(PR filed by <agent_name> on behalf of <user_name>)`.
+
+### 0.1 Fork-and-PR Bugfix Submission Workflow (One PR per Unique Bug)
+For **every** unique bug or issue discovered during any phase of this checklist:
+1. **Branch Cleanly in the User's Fork:** Create a clean, narrowly scoped feature branch off the latest upstream default branch inside the **user's own forked checkout** of the compiler's source tree (e.g., `fix/<subsystem>-<short-bug-slug>`). Never bundle multiple unrelated bugs into a mega-PR.
+2. **Write & Run the RED Test First:** Add a dedicated unit test targeting the exact root cause and execute it on the unpatched tree to confirm it fails (**RED**) for the exact expected reason. Record the exact command and failure output.
+3. **Implement the Minimal, Root-Cause Fix:** Fix the underlying bug cleanly (no band-aids or hidden allowlists), run the new unit test to confirm it passes (**GREEN**), and run the surrounding test suite, Valgrind/sanitizers, and lint/format checks to verify zero regressions.
+4. **Push to the User's Fork & File a Focused GitHub PR:** Push the branch to the user's fork and open a GitHub Pull Request containing ONLY that unique bug's fix and its red-then-green unit test. Format the PR body using this exact structure:
+   ```markdown
+   (PR filed by <agent_name> on behalf of <user_name>)
+
+   ## Forensic Analysis
+   - **Location:** `path/to/file:line`
+   - **Root Cause:** Precise technical explanation of why the bug occurs and how it is reached from production entrypoints.
+   - **Minimal Reproducer & Observed Failure (RED):** Exact input/command and failure output observed before the fix.
+
+   ## Fix
+   - Exact description of the code change and why it resolves the root cause cleanly across edge cases / phase-change boundaries.
+
+   ## Red-Then-Green Unit Test & Verification
+   - **New Test:** `path/to/test_file` (confirmed RED before fix -> GREEN after fix).
+   - **Verification Commands Run:** Tests, Valgrind/sanitizers, formatter/linter, and differential checks executed.
+
+   ## Outstanding Issues / Scope Limitations
+   - Explicitly list any related edge cases, secondary backends, architectural limitations, or follow-up work that this focused PR intentionally does NOT cover (or state `None identified` if verified closed across all backends/callers).
+   ```
 
 ---
 
@@ -507,7 +534,7 @@ Do NOT declare a language implementation complete, correct, stable, scalable, or
 | 1 | **Completeness** | Production `main()` Reachability Audit | Zero silent stubs or unwired advertised passes/features/targets/flags; unimplemented items fail closed cleanly |
 | 2 | **Completeness** | Multi-Vendor Cross-Review | `0` open confirmed P0/P1 findings across independent LLM reviewers after convergence rounds |
 | 3 | **Completeness** | Real Test, Near-100% Coverage & Phase-Change Gate | `0` failed, `0` skipped/ignored tests; near-100% per-file line/branch/region coverage on real production code (`0` shadow tests) covering all corner cases and both sides (`T-1, T, T+1`) of every behavioral phase change |
-| 4 | **Correctness** | Red-Then-Green + Negative Controls | Every bug fix has an RTG test; every static check, verifier, and scaling gate has a failing negative control |
+| 4 | **Correctness** | Red-Then-Green, Focused Fork PRs & Negative Controls | Every bug fixed in the user's fork via one small, focused PR per unique bug (`(PR filed by <agent_name> on behalf of <user_name>)`, forensic analysis, outstanding issues, RTG test); every check/gate has a failing negative control |
 | 5 | **Correctness** | 4-Way Differential Parity | Bit-identical stdout/exit across `C -O3 == Interpreter == AOT -O0 == AOT -O3` (+ cross-ISAs) on all benchmarks & fuzzed corpora |
 | 6 | **Correctness** | Numerics & `libm` Oracle | BigInt tag/RC/algorithm tests pass; IEEE-754 specials & strict FMA pass; `libm` within `<= 0.5 ULP` (or documented bound) vs. MPFR across `0..1e308` |
 | 7 | **Correctness** | Error/Exception Unwinding | Every error path preserves LIFO cleanup, accurate payloads, and `0` leaked objects/bytes |
