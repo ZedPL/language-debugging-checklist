@@ -1,2 +1,28 @@
-# language-debugging-checklist
-A checklist for an LLM to follow to verify that a language implementation is complete, correct, and performant.
+# Language Debugging Checklist
+
+A rigorous, language-agnostic **LLM Agent Skill** ([`SKILL.md`](SKILL.md)) for auditing, debugging, hardening, benchmarking, and optimizing any programming language implementation—whether AOT-compiled, JIT-compiled, bytecode VM, or tree-walk interpreter.
+
+## Purpose
+
+Language implementations routinely look "done" on paper while hiding unwired passes, stubbed features, silent ABI/numeric corruption, allocator leaks, quadratic compiler passes, and massive performance gaps versus bare-metal C. [`SKILL.md`](SKILL.md) codifies a zero-trust, evidence-driven engineering protocol distilled from full-stack compiler, runtime, stdlib, and tooling audits so an LLM (or human engineer) systematically proves a language implementation is:
+
+1. **Complete** — every advertised feature, flag, pass, backend, stdlib module, and tool is genuinely wired end-to-end from production entrypoints with zero silent stubs or dead code.
+2. **Correct** — sound static checking, exact numerics (`<= 0.5 ULP` `libm`, IEEE-754 specials, arbitrary-precision math, division/modulo/shift semantics), accurate error/exception unwinding, ABI compliance, and bit-identical differential parity.
+3. **Stable** — zero crashes, leaks, use-after-frees, or data races under Valgrind (with custom allocator hints), sanitizers, strict debug runtime guards, traditional/structured fuzzing, and concolic exploration.
+4. **Scalable** — race-free concurrency, deterministic parallel reductions, linear multi-core speedup (`1C -> NC`), and verified `1x -> 8x` algorithmic complexity scaling on hardware PMU counters.
+5. **Performant** — competitive with idiomatic bare-metal `gcc`/`clang -O3` C across compile time, stripped binary size, runtime, peak RSS, and retired instructions, validated via bottom-up disassembly comparison, DWARF5 `-O3 -g` profiling, hardware PMU counting, and PGO.
+
+## Installing & Using as an LLM Skill
+
+Point your agent harness at [`SKILL.md`](SKILL.md) (or copy/symlink this repository into your agent's skills directory, e.g. `~/.gemini/skills/language-debugging-checklist/` or `.claude/skills/language-debugging-checklist/`):
+
+```bash
+git clone https://github.com/ZedPL/language-debugging-checklist.git
+```
+
+Then ask your LLM agent to execute either the **full 12-phase certification audit** or a targeted phase (e.g., *Completeness Audit*, *Numerics Verification*, *Valgrind + Sanitizers Sweep*, *C-Baseline Benchmarks + Bottom-Up Disassembly*, or *DWARF5 + PMU + PGO Profiling*) against your language repository, requiring every finding to be backed by reproducible commands, Red-Then-Green regression tests, and machine-verifiable exit gates.
+
+## Contents
+
+- **[`SKILL.md`](SKILL.md)** — The complete executable LLM skill: operating laws, 12-phase audit & optimization workflow, subsystem corner-case matrices, benchmark/profiling methodologies, and final release certification scorecard.
+- **[`LICENSE`](LICENSE)** — License terms.
