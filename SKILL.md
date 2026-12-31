@@ -332,20 +332,23 @@ Coverage fuzzing struggles to penetrate narrow branch conditions (`x == 0x5A4544
 
 ---
 
-## 6. Phase 6 — Top-Down Deep Profiling with DWARF5 (`-O3 -g`), PMU, Syscalls & PGO
+## 6. Phase 6 — Top-Down Deep Profiling, Copy/CoW Elimination & Real-World Bottleneck Hunting
 
 Enable emitting full source-line and inlined-frame debug info (**DWARF5** `.debug_line`/`.debug_info` or CodeView/PDB) **on fully optimized `-O3` binaries without perturbing hot `.text` codegen** (plus an optional frame-pointer flag `-fno-omit-frame-pointer` for exact call-stack unwinding). Verify debug info with `readelf --debug-dump=decodedline`, `addr2line`, and `perf annotate -l`.
 
-Then run an **iterative self-compile & benchmark profiling loop** (especially on the compiler compiling itself!):
+### 6.1 Iterative Profiling Loop (CPU, Syscalls, Peak RSS, Serial Phases & PGO)
+Run an **iterative self-compile & benchmark profiling loop** (especially on the compiler compiling itself!):
 1. **CPU & Microarchitecture Hotspots (`perf` / `callgrind`):**
    ```bash
-   perf record -F 999 -g --call-graph dwarf -e instructions,cycles,cache-misses,branch-misses -- <cmd>
-   perf report --stdio --sort=dso,symbol
+   perf record -F 99 -g --call-graph fp -o prof.perf.data -- <cmd>
+   perf report -i prof.perf.data --stdio --no-children --sort=symbol --percent-limit=0.25
+   perf report -i prof.perf.data --stdio --children --sort=symbol --percent-limit=1.0
    perf annotate -l <hot_symbol>
    ```
+   *(Use `--call-graph dwarf` when frame pointers are omitted, or `--call-graph fp` when frame pointers are preserved for low-overhead 0-lost-sample multi-core captures; watch for frameless hand-assembled runtime leaf helpers whose immediate caller frame is skipped by FP unwinding!)*
    Look immediately for:
-   - **Accidental Quadratic/Cubic Compiler Passes (`O(N^2)`, `O(N^3)`, `O(N^4)`):** Repeated linear scans over all functions/blocks/instructions, dominator recomputation inside inner loops, repeated BFS reachability, O(N) vector removals, or `RC == 2` COW cloning of large compiler tables inside fixpoint loops! Replace with O(1) CSR adjacency indices, single-pass prescans, bitsets/packed integers, and verified in-place mutation.
-   - **String/Formatting/Hash Churn:** Debug formatting in hot hashing paths, redundant UTF-8 validation, repeated AST/type hashing without memoization.
+   - **Accidental Quadratic/Cubic Compiler Passes (`O(N^2)`, `O(N^3)`, `O(N^4)`):** Repeated linear scans over all functions/blocks/instructions, dominator recomputation inside inner loops, repeated BFS reachability, `O(N)` vector removals, or `RC == 2` COW cloning of large compiler tables inside fixpoint loops! Replace with `O(1)` CSR adjacency indices, single-pass prescans, bitsets/packed integers, and verified in-place mutation.
+   - **String/Formatting/Hash Churn:** Debug formatting in hot hashing paths, redundant UTF-8 validation, repeated AST/type hashing without memoization, or byte-by-byte `O(L^2)` string/stream decoding.
 2. **Syscall Profiling (`strace -c` / `strace -f -T`):**
    Catch hidden OS storms! Common culprits include:
    - Per-call `mmap`/`munmap` instead of pooled slabs/arenas.
@@ -354,13 +357,81 @@ Then run an **iterative self-compile & benchmark profiling loop** (especially on
 3. **Heap & Peak-RSS Profiling (`valgrind --tool=massif`, `heaptrack`, `jemalloc` prof, `/usr/bin/time -v`):**
    - Identify what drives Peak RSS (retained ASTs after IR lowering, unfreed per-function IR/CFG scratch arenas, overly large slab pages, cloned arrays, or `8x`-bloated boxed byte arrays `[[int]]` instead of packed `[u8]`).
    - Reuse per-worker scratch arenas across functions and drop dead compiler phases immediately after lowering!
-4. **Serial Execution Bottlenecks:**
-   - Profile wall time vs. CPU utilization (`top`/`perf sched`). If a compiler or parallel runtime sits on 1 core for minutes, trace why: missing parallel fan-out across compilation units/functions, global lock contention, or a single giant monolithic function blocking the tail.
+4. **Serial Execution Bottlenecks & Loop-Backbone Parallelization:**
+   - Measure `User / Elapsed` CPU utilization per phase (`top`, `perf sched`, per-phase wall-clock timers). If a compiler or parallel runtime sits on 1 core for minutes, trace why: missing parallel fan-out across units/functions, narrow BFS dependency waves, global lock contention, or a single giant monolithic function blocking the tail.
+   - **Serial-Backbone Auto-Parallelization:** When a loop's outer control backbone must advance sequentially (e.g., cursor stepping, stream decoding, worklist popping) while its per-item body is independent and pure, use a low-cost loop unroller/dispatcher to spawn parallel work units for each item as a function of the loop state and deterministically collect the results into the output list/map at the end.
 5. **Profile-Guided Optimization (PGO):**
    - Collect representative execution profiles (compiler self-compiling + benchmark workloads) to drive hot/cold code splitting, inlining thresholds, branch layout, and indirect-call devirtualization.
    - Measure before/after PGO on unloaded Core-0 PMU counters to verify real speedup (not noise) and preserve deterministic builds when profiles are fixed.
 6. **Repeat Until Converged:**
    `Profile -> Fix Top Hotspots -> Run Full Tests + Valgrind 0/0 -> Re-Bootstrap -> Re-Profile` until compile time, runtime vs. C, binary size, and Peak RSS hit target budgets!
+
+### 6.2 Finding & Eliminating Unnecessary Copies, Copy-on-Write (CoW) Storms & Redundant Allocations
+Unnecessary deep copies and accidental CoW (`RC > 1`) cloning are among the **single largest silent performance and RAM killers** in functional, persistent, RC/Perceus, and immutable-by-default languages—routinely wasting **hundreds of gigabytes of memory bandwidth** inside code that looks `O(N)` on paper! Hunt and eliminate them systematically:
+
+1. **Instrument Runtime Copy/CoW Telemetry (`PROFILE_COW=1`):**
+   Build an opt-in, zero-overhead-when-off runtime telemetry mode (checked via a single cached flag set from an environment variable) that atomically counts **every** slow-path copy/clone event and total bytes copied—broken down by kind:
+   - Array element-update CoW (`arr_set` count + bytes copied)
+   - Array growth/append CoW (`arr_push` count + bytes copied)
+   - Record/struct/box clone (`box_clone` count + bytes copied)
+   - Shared field-extraction fallback (`box_take_shared` count — proves when field stealing failed because the container had `RC > 1`!)
+   - Map/tree/string deep copies & slice materializations
+   Emit a concise 1-line summary to `stderr` at clean exit. Always verify `0` output when unset, and track total bytes copied across every optimization round (e.g., driving `404 GB -> <10 GB` on self-compilation!).
+2. **Attribute Every Gigabyte to Exact Callers (`perf script` + Caller Aggregation):**
+   Record a frame-pointer profile (`perf record -g --call-graph fp -F 99`) during a representative workload and pipe `perf script` through a quick aggregator counting every immediate non-runtime caller of your CoW clone, `arr_from_words`/builder, `box_take_field`, and `alloc` helpers. Fix the top 10 callers first—typically 5–10 call sites account for `> 80%` of all copied bytes!
+3. **Eliminate the Nine Canonical Unnecessary-Copy & CoW Anti-Patterns (Fix BOTH the Compiler AND Hot Source!):**
+   - **Anti-Pattern 1 — Nested-Loop Borrow Aliasing (`RC=2` / `RC=3`):**
+     Passing an outer-loop accumulator into an inner loop (`inn = loop j { initial .v = .outer; ... .v' = set(.v, k, x) }; .outer' = inn.v;`) frequently keeps `.outer` live across `inn` (especially if `.outer'` is conditionally updated or retained in the outer loop header), turning an `O(N)` update loop into **`O(N^2)` full-array CoW clones** on every inner iteration!
+     *Fix:* Flatten nested loops into a single loop or pass-and-consume cleanly at source level, AND teach the compiler's RC/ownership pass to drop/move dead outer-loop values before entering inner loops (and emit an `OptFallback` note whenever a loop-carried container downgrades from `RC=1` to `RC>1`).
+   - **Anti-Pattern 2 — Multi-Use Struct Field Reads Blocking In-Place Field Stealing (`box_take_field`):**
+     Reading the same struct field twice before updating the struct—e.g. `if c then set(t.head, i, v) else t.head`, or `n = t.arr.len; t with { arr = t.arr.push(x) }`, or `prev = get(t.tail, s); ... set(t.tail, s, id)`—gives `t.field` two uses while `t` stays live, preventing single-use field stealing and forcing a full CoW clone on **every single operation**!
+     *Fix:* Destructure `t` / bind each mutated field to a single local *once* before reading and updating it, AND upgrade the compiler's unique-field-steal pass so prior read-only uses of a field do not block stealing on its final mutating use!
+   - **Anti-Pattern 3 — Reading a Record/Container *After* Calling a Mutating Helper:**
+     Writing `t1 = mutate(t, x); y = read(t.field);` extends `t`'s lifetime across `mutate(t)`, guaranteeing `RC >= 2` inside `mutate` and forcing CoW clones on every mutated field!
+     *Fix:* Hoist all scalar reads from `t` *before* calling `mutate(t)` so `t` is dead (last use) upon entering `mutate` (and teach the compiler's pure-read hoisting pass to hoist safe pre-mutation reads automatically!).
+   - **Anti-Pattern 4 — Aliasing a Read-Only Input Into a Mutable Loop Accumulator:**
+     Writing `initial .local = input.arr; ... query(input, ...)` keeps `input.arr` at `RC >= 2` because `input` is still referenced in the loop body!
+     *Fix:* Keep `input` read-only and accumulate modifications into a small local delta/window buffer (e.g., sized to the current basic block `bl` rather than cloning a 10,000-element function array!).
+   - **Anti-Pattern 5 — Double-Allocation Container Builders (`alloc + fill + arr_from_words + copy + free`):**
+     Lowering `for _ in 0..<n { val }` or `for i in 0..<n { f(i) }` by allocating a temporary scratch buffer, filling it, calling `arr_from_words(buf, n)` (which allocates a *second* container, copies all `n` words, and frees `buf`) wastes 2× allocations, 2× memory bandwidth, and 1 extra free on every array creation!
+     *Fix:* Lower loop-invariant comprehensions directly to single-allocation `arr_repeat(val, n)` (with `O(1)` bulk RC retain when elements are RC pointers), and lower general fixed-length comprehensions by writing directly into the final container's data buffer!
+   - **Anti-Pattern 6 — Fallback / Exception-Edge Aliasing (`set ... else -> old`):**
+     Writing `xs.set(i, v) else #outOfBounds -> xs` keeps `xs` alive across `.set` for the error branch, forcing `RC=2` CoW on *every* update!
+     *Fix:* Bounds-check first or return an empty/sentinel fallback on provably unreachable error arms, AND teach the compiler's RC pass that an unreachable or sentinel-only `else` branch does not keep the mutated container alive.
+   - **Anti-Pattern 7 — Per-Iteration Small Allocations & Unnecessary Sorted Associative Maps/Sets:**
+     Allocating tiny fixed-size arrays/tuples (`for r in 0..<16 { ... }`, `[a, b]`) inside hot inner loops, or constructing balanced-tree (`Map`/`Set`) structures when keys are dense integers `0..<N` or when an unsorted deterministic sequence produces the exact same result!
+     *Fix:* Audit the entire codebase for unnecessary `Map`/`Set` constructions; replace dense integer maps with flat `[T]` arrays, sparse unsorted sets with flat power-of-two intrusive hash tables or CSR adjacency arrays, and small per-iteration arrays with in-place loops or scalarized tuples.
+   - **Anti-Pattern 8 — Genuine-Sharing Diff/Overlay Views vs. Full-CoW Heuristics:**
+     When ownership analysis proves that **both** the old and new versions of a large struct or collection are genuinely needed in the same phase/wave, full-object CoW on a tiny 1–2 field update is wasteful.
+     *Fix:* Consider emitting a lightweight **diff/overlay view** over the underlying object where same-phase reads of the new version read through the overlay onto the base object for unmodified fields—enforcing strict write-before-read sequencing on the mutated next version to guarantee zero races—and automatically switching back to full CoW via a cost heuristic whenever overwrite density × read frequency makes scanning the overlay slower than copying once. Prove 100% behavioral equivalence across both paths!
+   - **Anti-Pattern 9 — Redundant Re-Sorting & Missing Sort-Index Reuse:**
+     Never re-sort the same map keys or collection (`O(N log N)`) on every pass invocation!
+     *Fix:* Define a single consistent canonical natural ordering across all primitive and compound types (tuples, lists, structs, maps; plus custom comparators), cache the sorted-key index once (with full Perceus/GC lifecycle management and parallel-phase pinning!), reuse the same index for reverse iteration, and propagate/copy the sort-order index to derived maps sharing the same key set.
+
+### 6.3 Additional High-Impact Compiler & Runtime Failure Classes (Hard-Won Production Traps)
+Beyond classic hotspots, explicitly audit every language implementation for these recurring, high-impact bug and slowdown classes:
+
+1. **Global Fast-Path / Slow-Path Latch Poisoning (`g_bigint_active != 0` Syndrome):**
+   - *Failure Mode:* Many high-performance runtimes guard inline machine fast paths behind a single process-wide flag (active BigInts, active debug hooks, active deopt/tracing, active GC write barriers). If **even one** long-lived constant—such as a module-level constant `Map` containing `2^64` or `0xFFF0000000000000` pinned forever in a process-wide constant cache (`const_cache_put`), or a single overflowing compiler-internal interval calculation—triggers that flag once and never releases it, **every hot loop across every thread silently drops onto the slow path (`+20–30%+` whole-program slowdown!)**.
+   - *Audit & Cure:* Assert global slow-path flags remain `0` at phase boundaries on typical/self-compile workloads (`gdb` / runtime telemetry); never let process-wide constant caches permanently pin slow-path-triggering objects when only small entries are accessed; inspect every integer overflow guard (`chk_mul`, `const_eval` `shl`/`add`/`sub`) for **Euclidean vs. truncating division rounding traps** (in Euclidean division, `INT64_MIN div 3` rounds toward $-\infty$, so `(INT64_MIN div 3) * 3 == INT64_MIN - 1` silently overflows into a BigInt!) and reserved-tag bit collisions!
+2. **Unfolded Constant Conversions on Runtime/ABI Type Bridges:**
+   - *Failure Mode:* Lowering fixed-width primitives (`i64`/`u64`) to tagged/boxed `int` unconditionally emits a runtime conversion call (`int_from_raw_i64(imm)`) even for compile-time constants that cannot collide with any reserved tag—turning a 1-instruction `movabs` into a full function call with caller-save spills on *every* allocator magic-cookie check!
+   - *Audit & Cure:* Add a `is_known_non_tag_const` fast-path in BOTH lowering and constant-folding/SCCP passes, and disassemble hot runtime entrypoints (`alloc`, `rc_drop`) to verify zero runtime calls for constants.
+3. **AST / IR Structural Split Bugs (`.stmts` vs. `.tail` Syndrome):**
+   - *Failure Mode:* Whenever a block AST/IR separates `.stmts` from a trailing `.tail` expression, analyses, range provers, taint checkers, and RC/drop walkers repeatedly traverse `.stmts` and forget `.tail`, producing recurring bugs whenever `if`, `match`, `loop`, or mutations appear in tail position.
+   - *Audit & Cure:* Unify statements and tail expressions into a single canonical sequence wherever possible; where separate, add systematic walker tests placing every control-flow and mutating construct in tail position.
+4. **Optimization-Tier Invariant Drift (`-O0` vs. `-O3` Cold-Stub Clobbers & Simultaneous Phi/Param Eviction):**
+   - *Failure Mode:* Turning off a lowering feature at `-O0` (e.g., disabling cold-stub caller-save wrappers in an "unoptimized" lowering plan) while liveness/register allocation still relies on `crosses_call == 0` for those instructions causes silent register clobbers and memory leaks **exclusively at `-O0`**! Similarly, linear-scan register allocators often mis-evict simultaneous entry/phi definitions (`param`/`block_param` whose `end_pos == current_pos`), assigning two simultaneous inputs to the same physical register.
+   - *Audit & Cure:* Execute every regression test suite, Valgrind `0/0` check, and `live_objects() == 0` assertion across **all** optimization tiers (`-O0`, `-O1`, `-O2`, `-O3`)—never validate only `-O3`!
+5. **Hidden Global Side-Table RC Races, Spinlock Contention & Cross-Platform Atomics:**
+   - *Failure Mode:* Even when primary heap graphs are pinned/atomic before parallel dispatch, **hidden global side-tables** (cached sorted-key indices, interners, constant caches, stat buckets) can retain unpinned non-atomic RC objects shared across worker threads—causing 1-byte freelist pointer corruption under `JOBS=32` that never fails at `JOBS=1`! Meanwhile, global spinlocks destroy multi-core scalability, and hand-coded x86 `lock cmpxchg` breaks portability unless mirrored on ARM64 (LSE/LL-SC), RISC-V (AMO/LR-SC), and Wasm atomics.
+   - *Audit & Cure:* Inventory *every* global mutable table and verify graph-pinner coverage and parallel publication rules; audit *every* spinlock in both compiler and runtime and replace with lock-free per-buffer CAS or phase-separated write/read barriers using $O(1)$ carrier-detaching semaphores; verify portable atomic lowering across all target ISAs; run `10x` repeated `JOBS=32` vs. `JOBS=1` bit-identical stress runs.
+6. **Multi-Pass Redundancy, Inverted Filter Order & Trivial-CFG Allocation Bloat:**
+   - *Failure Mode:* (a) Checking an expensive CFG BFS (`O(B+E)`) *before* a cheap `O(1)` syntactic/consumer check; (b) running the exact same analysis pass twice back-to-back (e.g., once to clear flags and again 5 lines later to query the same flags); (c) double-validating IR inside both the pass and its pipeline wrapper; (d) running full dominator-tree + Euler-tour + predecessor-CSR builds (`10+` heap allocations) on 1-block and 2-block functions (often 30–50% of all functions!); (e) executing heavy CFG passes without an `O(N)` op-presence pre-filter.
+   - *Audit & Cure:* Order filter predicates strictly cheapest-first; fast-path trivial CFGs (`nb <= 1`, `nb == 2`); thread/cache `DomTree` and block maps across non-CFG-mutating passes; audit pass wrappers for double validation and duplicate analysis calls.
+7. **Bootstrap / Prebuilt-Archive Masking & Partial Symbol Scoping:**
+   - *Failure Mode:* Build scripts silently copying a prebuilt runtime `.a` instead of rebuilding from source (hiding new runtime fixes or profiling hooks!), or redefining slow-path symbols on only a subset of runtime `.o` members while hot array/slab objects still branch on process-global slow-path flags.
+   - *Audit & Cure:* After every runtime rebuild, verify with `nm`/`objdump` that newly added symbols/instrumentation are actually present in the archive and linked binary, and clean stale build/cache directories before certifying a release.
 
 ---
 
@@ -667,8 +738,8 @@ Do NOT declare a language implementation—**including its standard library**—
 | 6 | **Top-Down** | Correctness | Numerics & `libm` Oracle | BigInt tag/RC/algorithm tests pass; IEEE-754 specials & strict FMA pass; `libm` within `<= 0.5 ULP` (or documented bound) vs. MPFR across `0..1e308` |
 | 7 | **Top-Down** | Correctness | Error/Exception Unwinding | Every error path preserves LIFO cleanup, accurate payloads, and `0` leaked objects/bytes |
 | 8 | **Top-Down** | Stability | Fuzzing & Concolic Torture | Zero crashes, hangs, leaks, or differential mismatches across coverage fuzzing, AST differential fuzzing, concolic checks, and cache-poisoning mutation tests |
-| 9 | **Top-Down** | Performance | Deep Profiling (`-O3 -g` DWARF5 / PMU / Syscalls / PGO) | `-O3 -g` DWARF5 verified; compiler self-compile & benchmarks profiled (`perf`, `strace`, Peak RSS); `O(N^2)` passes, COW cliffs, and syscall storms eliminated |
-| 10 | **Bottom-Up** | Correctness | 4-Way C-Baseline Differential Parity | Bit-identical stdout/exit across `C -O3 == Interpreter == AOT -O0 == AOT -O3` (+ cross-ISAs) on all benchmarks & fuzzed corpora |
+| 9 | **Top-Down** | Performance | Deep Profiling, Zero-CoW & Fast-Path Audit (`-O3 -g` / `PROFILE_COW` / PMU / Syscalls / PGO) | `-O3 -g` DWARF5 verified; `PROFILE_COW` & `perf script` caller attribution run; global fast-path latches verified `0`; all 9 unnecessary-copy/CoW anti-patterns, `O(N^2)` passes, duplicate analyses, trivial-CFG bloat, unfolded constant bridges, and syscall storms eliminated |
+| 10 | **Bottom-Up** | Correctness | Multi-Tier & 4-Way C-Baseline Differential Parity | Bit-identical stdout/exit + `live_objects() == 0` across `C -O3 == Interpreter == AOT -O0 == AOT -O1..-O3` (+ cross-ISAs) on all benchmarks & fuzzed corpora, catching `-O0`-only cold-stub/regalloc drift |
 | 11 | **Bottom-Up** | Performance | Direct LLM Disasm Audit & C-Compiler Comparison | Emitted disassembly audited directly by LLM AND compared side-by-side vs. `gcc`/`clang -O3` on the same problems; full table of compile time, stripped size, `1C`/`NC` wall time, Peak RSS & PMU |
 | 12 | **Bottom-Up** | Soundness & Safety | Adversarial Safety & Unsafe-Surface Audit | All 9 safety classes (UAF/double-free, OOB/unowned reads, uninit memory, null/wild/unaligned ptrs, type/tag confusion, unhandled exceptions/unwind, stack-probe/`SIGSEGV`/`SIGFPE`/`SIGILL`/`SIGBUS`/OOM, concurrent tearing, and complete `unsafe`/FFI inventory) probed with adversarial corner-case tests — `0` safe-code exploits & `0` unvetted unsafe islands |
 | 13 | **Bottom-Up** | Stability | Valgrind (`--valgrind-slab`), Guard Pages & Sanitizers | `0 errors / 0 leaks` (`0/0`) + `live_objects() == 0` + `RT_STRICT=1` + guard-page/poison checks (+ ASan/UBSan/MSan/TSan where applicable) across full test, safety-exploit, stdlib, and benchmark suites (AOT + interpreter), with all 5 Valgrind negative controls confirmed RED |
@@ -687,5 +758,5 @@ When invoked on a repository, execute **both Top-Down and Bottom-Up tracks** sys
 2. **Top-Down Completeness & Cross-Review (Phases 1–2):** Run production reachability census, multi-LLM cross-review, and near-100% phase-change coverage audit first so you never waste time optimizing dead code.
 3. **Top-Down Increasing-Depth Stage Validation (Phases 3–5):** Dump textual debuginfo stage by stage (lexer → AST → types/proofs → IR → lowering → opt diffs → peephole → codegen) across a diverse test & benchmark corpus, validate every stage with an LLM, and run numerics + fuzzing/concolic torture.
 4. **Bottom-Up Execution, Disassembly, Soundness/Safety & Runtime Hardening (Phases 7–10):** Run the C-baseline benchmark suite, perform direct LLM disassembly audits AND side-by-side disassembly comparisons against `gcc`/`clang -O3`, execute the 9-class adversarial soundness/safety exploit suite and unsafe/FFI inventory audit, enforce Valgrind (`--valgrind-slab`) `0/0` + guard pages + sanitizers across tests and benchmarks, verify cross-backend completeness & target execution, and prove bootstrap fixpoint/DDC.
-5. **Top-Down Deep Profiling & Concentric Scalability (Phases 6 & 11):** Certify concentric-layer `O(n log n)` (`1x -> 8x <= 9.5x`) and `1C -> 16C+` scaling; profile with DWARF5 `-O3 -g` + `perf` + `strace` + PGO, feeding fixes back through both tracks.
+5. **Top-Down Deep Profiling, Copy/CoW Elimination & Concentric Scalability (Phases 6 & 11):** Certify concentric-layer `O(n log n)` (`1x -> 8x <= 9.5x`) and `1C -> 16C+` scaling; profile with DWARF5 `-O3 -g`, opt-in `PROFILE_COW=1` copy telemetry, `perf script` caller attribution, `strace`, and PGO; eliminate all 9 unnecessary-copy/CoW anti-patterns, global fast-path latch poisoning, hidden side-table RC races, spinlocks, unfolded constant bridges, and redundant/inverted passes—feeding fixes back through both tracks.
 6. **Tooling & Final Sign-Off (Phase 12):** Harden LSP/MCP/REPL/packaging and present logged evidence for every row of the 18-gate certification scorecard across both the compiler/runtime and the standard library.
