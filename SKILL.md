@@ -143,6 +143,8 @@ Check every flag and subcommand listed in `--help`, CLI parser tables, and docum
 
 ### 2.3 Language Feature & Stdlib End-to-End Wiring Matrix
 For **every** advertised language construct, annotation, attribute, syntax form, target, and stdlib module, verify the full vertical slice (`Parser -> Resolver -> Checker -> Lowering -> Optimizer -> Codegen -> Runtime -> Linker -> Execution`):
+- **Ban Wildcard Fallback Dispatch & Shadow-Dispatcher Tests:** Audit every internal AST, IR, bytecode, and lowering-frame dispatcher to ban catch-all wildcard arms (`_ -> ...`) that silently route new variants into the wrong handler (requiring exhaustive matches so adding a variant forces a compile error at every missing dispatch site). Test **every** syntax form and attribute end-to-end through the **shipped CLI compiler binary**—never rely solely on unit tests that instantiate their own private copy of an internal dispatcher!
+- **Entrypoint (`main`) Return & Exit-Code Contract:** Test `main()` across ALL valid and invalid return types (`int`, `unit`, `T | #error`, `String`, `float`, `bool`, tuples, out-of-range integers) plus CLI-attribute/flag-parsing entrypoints—proving unsupported return types fail closed at compile time and valid error-union/status returns produce exact exit codes.
 - Check that syntax parsed in the **live** parser (not an obsolete copy!) actually reaches lowering and emits real code/runtime calls.
 - Check that annotations/attributes (CLI parsers, contracts, inline/in-place/const-time/pure/taint/units/packed/alignment/FFI) are **actually checked and lowered**, not silently parsed and discarded.
 - Check that specialized targets (cross-OS/arch, Wasm standalone vs. WASI, GPU PTX/SPIR-V, MCU bare-metal, FPGA/HDL) run the **real compiler frontend/IR**, not a toy regex scanner, single-expression parser, or dummy constant-returning emitter.
@@ -152,6 +154,7 @@ For **every** advertised language construct, annotation, attribute, syntax form,
   - Does `proc.run` honor `env`, `cwd`, `timeout`, and stdio pipes instead of ignoring them while reporting `applied: true`?
   - Does TLS/crypto use real vetted AEAD/X.509/CSPRNG primitives instead of custom XOR/HMAC-CTR placeholders or deterministic nonces/transaction IDs?
   - Do database/storage/wire-format libraries (SQLite, WAL, Parquet, Arrow, Protobuf, HTTP) actually persist to disk / conform to wire specs instead of mutating in-memory arrays or emitting proprietary lookalike bytes?
+- **Persistent Storage & Cross-Process Crash-Consistency Tests:** Test every persistent store, cache, or serializer across **two separate OS processes** (write in Process A, exit completely, read back in fresh Process B) with every value kind (especially heap-allocated BigInts, strings, nested structs, and collections)—in-process round-trips never catch serialized process-local handles or raw pointers! Also test **corrupt, truncated, and unreadable files** (must fail closed and NEVER silently overwrite existing user data!) and **read-only / failing commits** (must surface an explicit write-failure error, NEVER silently report success!).
 - Check browser/WASM playgrounds: inspect binary strings (`strings playground.wasm`) to ensure it is NOT a frozen stale binary from an older compiler or a lookup table returning canned outputs for preset examples!
 
 ### 2.4 Real Coverage Gate: Near-100% Coverage, Corner Cases & Phase-Change Boundaries (Anti-Theater)
@@ -185,10 +188,10 @@ Ensure the compiler can emit a **clean, deterministic, human- and LLM-readable t
    Validate well-formed SSA / CFG / RVSDG structure, exact phi arities & block domination, short-circuit evaluation order, exception/error unwind edges, closure capture lifting, LIFO cleanup insertion, and ownership/RC annotations (verified by mandatory IR & ownership verifiers).
 5. **Depth 5 — Lowering (`--dump-lowered-ir`):**
    Validate smallest-primitive integer carrier selection, struct/union/enum memory layouts & niche packing, scalarized vs. boxed calling-convention lowering, checked-arithmetic / BigInt slow-path lowering, array/slice/map fast-paths, and runtime ABI signatures.
-6. **Depth 6 — Optimization Passes & Fallback Telemetry (`--dump-ir-after=<pass>` & optimization remarks):**
+6. **Depth 6 — Optimization Passes, Active-Firing Telemetry & Fallback Remarks (`--dump-ir-after=<pass>` & optimization remarks):**
    Inspect before/after textual IR diffs for every active pass (inlining, SROA, LICM, GVN/CSE, DCE, BCE, BigInt/overflow-check elimination, fusion, partial evaluation, vectorization, auto-parallelization, in-place reuse):
    - Confirm every transformation **strictly preserves semantics** (including overflow, division by zero, `NaN`/`-0.0`/FMA, aliasing, and ownership!).
-   - Confirm expected optimizations actually **fire** on benchmark kernels (not silently skipped by stale guards or broken pass ordering!).
+   - **Verify Active Firing Across Every Pipeline Entrypoint (`readelf -rW`/`objdump` Census):** Confirm expected optimizations actually **fire in the real compiled binaries** (asserting non-zero emitted call/instruction counts for fast paths such as borrowed reads, in-place reuse, or SIMD loops) and audit **every** pipeline driver/wrapper (host build, cross build, JIT, incremental driver) so none accidentally skips runtime-symbol pre-interning or filters out valid candidates via a stale pass-summary bitmask that omits a helper variant!
    - Audit **Structured Optimizer Fallback / Remark Telemetry** (analogous to compiler optimization remarks): require the compiler to report exact source locations and reasons for every declined optimization (why a loop didn't vectorize/parallelize, why a bounds/overflow check stayed, why a struct failed SROA or downgraded from unique in-place reuse to a dynamic copy, why fusion/inlining bailed out).
 7. **Depth 7 — Machine IR, Register Allocation & Peephole Optimization (`--dump-mir` / `--dump-peephole`):**
    Validate instruction selection, virtual-to-physical register assignment, live-range splitting, spill/reload placement, caller/callee-save sets, stack-frame layout & alignment, cold-path outlining, and every machine peephole rewrite (verified by an automated machine-IR verifier before byte encoding).
@@ -212,6 +215,7 @@ Ensure the compiler can emit a **clean, deterministic, human- and LLM-readable t
 ### 3.4 Name Resolution, Scoping & Modules
 - Variable/type/function/field shadowing across nested scopes, closures, loops, and match arms.
 - Two different modules defining identically named functions, structs, or types (compiler/linker/proof-auditor must NEVER deduplicate by bare unqualified name!).
+- **Zero Unqualified-Key Global Layout/Tag Maps & Narrowing Provenance:** Never store named-variant field orders, payload schemas, or type layouts in flat global maps keyed solely by an unqualified tag/constructor/field name—importing two modules that define `#some(lo:, hi:)` vs. `#some(left:, right:)`, or `#pair(x:, y:)` vs. `#pair(y:, x:)` in opposite orders, will silently clobber layouts and swap fields at runtime! Preserve per-alias and per-module schema provenance across constructors, patterns, and flow-sensitive type-narrowing (`if is`, `match`, `&&`, destructuring), and test both disjoint-label and opposite-order same-tag imports explicitly.
 - Mutual recursion (functions, types, traits/interfaces), forward references, cyclic imports (clean rejection or proper handling), diamond imports, re-exports, and private visibility enforcement.
 - Incremental compilation & `.ir`/interface caching:
   - Changing a function body vs. changing its signature, exported type, constant, annotation, or transitive dependency.
@@ -244,10 +248,11 @@ If the language includes static verification passes, audit every single one for 
 - **Physical Units / Dimensions:** Verify unit tracking and rescaling across returns, struct fields, map/array inserts, conditionals, `match`, bare literals, `sqrt`/powers, and affine offsets (e.g., Celsius/Kelvin).
 - **Constant-Time / Cryptographic Annotations:** Verify zero secret-dependent branches, memory addresses/table lookups, variable-time division/shift instructions, and complete scrubbing of secrets from registers and stack spill slots—without accidentally skipping RC drops on public BigInts/objects in the same function.
 - **Linearity / In-Place / Allocation-Free Contracts:** Check *every* AST/IR construct (`loop`, `for`, `match`, `else`, tuples, closures, indirect calls, COW downgrades) for hidden heap allocations.
-- **Dataflow & Range Proofs:**
+- **Dataflow, Range Proofs & Outlining/Auto-Par Fact Propagation:**
   - Use **edge domination**, never mere block domination, when propagating branch facts (`if x < n`).
   - Bound/widening fixpoints must fail closed to `Top` (`Unknown`), NEVER to `safe`/`non_bigint`/`in_bounds`!
   - Account for memory aliasing, external calls, indirect calls, and higher-order callbacks when invalidating facts.
+  - Whenever an outlining pass (auto-parallelization, worker-closure lifting, coroutine/async lowering, cold-path outlining) extracts a body into a separate function, verify that outer proven bounds/non-negative/refinement guard facts either propagate soundly into the outlined unit OR re-check fail-closed, that failure/error atoms in the inferred return type are never silently stripped, and that shadowed loop/local variables resolve to their exact lexical binding!
 
 ---
 
@@ -255,9 +260,12 @@ If the language includes static verification passes, audit every single one for 
 
 Numerics bugs are subtle, silently corrupt scientific/ML/financial results, and frequently drift between backends or between fast and slow paths. Audit every numeric domain systematically:
 
-### 4.1 Fixed-Width Integers & Smallest Primitive Carrier Selection
+### 4.1 Fixed-Width Integers, Multi-Slot ABI Accounting & Width × Builtin Completeness
 - Verify that every integral type whose domain fits in a machine primitive (`i8..i64`, `u8..u64`, and 2-word `i128`/`u128`) lowers to primitive machine operations—never unnecessarily boxing into BigInt.
 - Verify loop-carried variables, casts, and constants stay narrowed to the smallest fitting primitive (e.g., a bounded `i64` loop counter `k = k + 1` must not widen to `i128` or emit runtime conversion calls on constant `0`).
+- **ABI Multi-Slot Parameter Indexing Parity:** Whenever a type spans multiple ABI registers/slots (`i128`/`u128`, fat slices, tagged unions, hidden `sret` pointer), audit every parameter-indexed metadata, range-proof, liveness, and debuginfo table so logical parameter indices never drift from physical ABI slot indices—always test a function whose *first* parameter is a multi-slot type (`i128`/union) followed by bounded/checked parameters!
+- **Full Width × Builtin / Cast / Constant-Folder / Range-Table Matrix:** Cross every numeric width (`i8..i128`, `u8..u128`, `BigInt`, `f16..f128`) against every builtin, intrinsic, cast, constant folder, range table, and formatter:
+  - Test **narrowing casts** (`int -> i8/u8/i16/u16/i32/u32`) to confirm actual width reduction/wrapping (never silent no-ops!), **mixed-width bitwise ops** (`bitAnd(BigInt, u64)` without truncating mod `2^64`!), **unsigned `bitNot`**, **constant/identity folds of wide values (`> 2^64`)** preserving high words, **string interpolation & serialization** on every width, and **bit-counting intrinsics (`popcnt`, `clz`, `ctz`, `ilog2`)** on multi-limb BigInts (proving they NEVER count heap-pointer bits and range tables NEVER cap `ilog2` at 64 for arbitrary-precision integers!).
 - Test **signed vs. unsigned** comparisons, right shifts (arithmetic `sar` vs. logical `shr`), widening (sign-extend vs. zero-extend), and narrowing truncation across all backends.
 - Test shift edge cases: shift by `0`, `width - 1`, `width`, `> width`, and negative shift amounts (must match language spec, never invoke C/hardware UB like x86 `shl` masking mod 64 if the spec defines saturation/error/BigInt!).
 
@@ -432,6 +440,15 @@ Beyond classic hotspots, explicitly audit every language implementation for thes
 7. **Bootstrap / Prebuilt-Archive Masking & Partial Symbol Scoping:**
    - *Failure Mode:* Build scripts silently copying a prebuilt runtime archive instead of rebuilding from source (hiding new runtime fixes or profiling hooks!), or applying build-time symbol/flag specializations to only a subset of runtime object files while hot array/slab objects still branch on process-global slow-path flags.
    - *Audit & Cure:* After every runtime rebuild, verify with `nm`/`objdump` that newly added symbols/instrumentation are actually present in the archive and linked binary, and clean stale build/cache directories before certifying a release.
+8. **Cross-Pass Instruction-ID / Side-Table Remapping Drift & Block-Leader Scheduling Corruption:**
+   - *Failure Mode:* When an optimizer deletes, reorders, or compacts IR instructions, any out-of-band side table keyed by instruction index or vreg ID (e.g., serialization element-type maps, metadata arrays, source-location tables) silently drifts to point at the *wrong* instruction—causing silent wrong output whenever a dead/unused literal precedes a live operation! Likewise, machine instruction schedulers can accidentally hoist a branch-target block leader out of position, jumping into the middle of a reordered sequence.
+   - *Audit & Cure:* Store semantic metadata directly on IR nodes or remap/invalidate every side table in lockstep inside every IR-compacting/DCE/CSE pass; pin block-leader and label-bearing instructions in every scheduler; write tests interleaving unused/dead literals and expressions right before live serializations/ops at `-O0` AND `-O3`!
+9. **Self-Allocation Inside Allocator / Runtime-Internal Code Paths (`-O0` Boxing Traps):**
+   - *Failure Mode:* When a custom allocator, RC/GC helper, or graph-pinning routine is implemented in the language itself, composite returns (tuples, unions, closures) that scalarize cleanly at `-O3` can silently heap-box at `-O0`, causing infinite recursion or freelist corruption inside the allocator itself!
+   - *Audit & Cure:* Audit compiled allocator/RC/GC/freelist object files at **both `-O0` and `-O3`** (`nm -u` / `objdump`) to assert zero unintended calls to general heap-allocation/boxing routines from inside memory-management internals.
+10. **Fixed-Capacity Runtime Caches & Memoization Ownership Corruption:**
+    - *Failure Mode:* Automatic memoization tables, string/type interners, and runtime lookup caches built with fixed-size open-addressing arrays silently stop caching past their initial load threshold, or drop/fail-to-retain heap-allocated keys and return values (BigInts, strings, structs), causing UAF or leaks.
+    - *Audit & Cure:* Stress every memoization and runtime cache well past its initial capacity (verifying dynamic growth/rehash) using heap-allocated keys & values under Valgrind `0/0` and strict live-object assertions!
 
 ---
 
@@ -638,6 +655,17 @@ Audit every supported ISA+OS combination (`x86_64-linux`, `x86_64-macos`, `x86_6
   - *AAPCS64 (Linux/macOS/Windows ARM64):* `x0..x7`, `v0..v7`, **Homogeneous Floating-Point Aggregates (HFA `d0..d3`/`s0..s3`)**, 16-byte `sp` alignment, `x18` platform register reserved on macOS/Windows, stack probing (`___chkstk_darwin` / `__chkstk`), save/restore `x30` (`LR`) in every non-leaf helper or trampoline (forgetting `LR` causes an instant infinite loop!).
   - *RISC-V LP64D:* `a0..a7`, `fa0..fa7`, 16-byte `sp` alignment, save `ra` across calls, preserve live caller-saved GPRs (`t0..t6`) AND FPRs (`ft0..ft11`) around runtime/cold-stub calls!
   - *WebAssembly:* Balanced operand stack on every block/branch/inline-opt path, valid `local` types, memory alignment, guarded `trunc` instructions against `NaN`/`±Inf`/overflow traps.
+- **Microarchitectural Register-State, Flag & Parallel-Copy Peephole Hazards (Whole-Backend Propagation Law):**
+  Audit every peephole, coalescing, CSE, load-forwarding, register-allocation, and scheduling pass against hardware ISA edge cases:
+  - *Partial-Register & Upper-Lane Semantics:* On x86-64, scalar SSE register-register moves/ops (`movsd xmm, xmm`, `addsd`) **preserve** upper 64 bits `[127:64]`, whereas scalar memory loads (`movsd xmm, [mem]`) **zero** upper 64 bits—eliding a memory reload into a register move silently leaves garbage in the upper lane! Likewise, 32-bit GPR writes zero `[63:32]` while 8/16-bit writes preserve upper bits, and VEX/AVX-128 ops zero upper YMM/ZMM lanes while legacy SSE preserves them.
+  - *Conditional Flag-Modification Traps:* On x86-64, variable-count shifts/rotates (`shl/shr/sar reg, cl`) leave `RFLAGS` **completely unchanged when `(cl & 63) == 0`** (never assume flags reflect the result!); `inc`/`dec` preserve `CF`; `lea` leaves all flags untouched; on ARM64 distinguish `add`/`sub` from `adds`/`subs`.
+  - *Parallel-Copy Cycle Breaking & Spill-Copy Safety:* Verify register-allocator parallel-copy lowering preserves completed scratch destinations across cycle-breaking moves and never clobbers live values across 2-move spill-to-spill transfers.
+  - *Whole-Backend Propagation Law:* Whenever a subtle ISA semantic hazard (such as upper-lane SSE clearing or variable-shift flags) is discovered in **one** backend pass, **immediately audit EVERY other pass in that backend** (CSE, copy-prop, load-forwarding, peephole, coalescing, scheduling) for the exact same assumption before closing the bug!
+- **Native Static Linker & Relocation Completeness (ELF / Mach-O / PE / RISC-V / Wasm):**
+  If the toolchain ships its own object writer or static/dynamic linker, audit:
+  - *Iterative Archive Resolution & Error Propagation:* Resolve queued symbol references across archives iteratively until fixpoint (handling transitive and cyclic archive dependencies) and propagate every archive/symbol error fail-closed instead of dropping undefined references.
+  - *Relocation-to-ISA Validation:* Reject any live relocation whose type/architecture mismatches the target output image ISA.
+  - *Format-Specific Relocation Invariants:* Emit one PE base relocation per pointer slot (test under forced high ASLR base addresses!), resolve RISC-V PC-relative `AUIPC`+`LO12` pairs to one consistent symbol target, verify Mach-O architecture slices before bundling universal/platform packages, and implement section GC with `O(V + E)` relocation adjacency lists (never `O(V^2)` scans!).
 - **Machine-IR Verifier:** Run an automated verifier on emitted machine IR before encoding bytes (checking register classes, live-in/live-out definitions, stack-frame balance, clobber sets, branch targets, and constant-time invariants).
 - **Zero Host-Arch Contamination in Cross Runtimes:** Verify cross-compiled runtime archives contain zero host-architecture machine-code blobs and zero host-OS syscall numbers (Linux `x86_64` syscall numbers differ completely from Linux `aarch64`/`riscv64`, macOS `libSystem`, and Windows Win32!).
 
@@ -729,6 +757,11 @@ Language adoption fails if editors, REPLs, package managers, or installers break
 - **Standard-Library Discovery & Packaging Across Channels:**
   - Verify installed binaries automatically discover the standard library at every platform/package-manager's standard path (Homebrew, apt/deb, rpm, Arch/AUR, Nix, winget/Scoop, npm, Cargo, tarball, VS Code VSIX) with zero manual env vars required.
   - Verify CI builds in clean-room containers/runners with zero stray host dependencies, reproducible timestamps (`SOURCE_DATE_EPOCH`), valid checksums/signatures, and working uninstall/rollback.
+- **Documentation, Grammar, Editor & Formal-Proof Citation Lockstep:**
+  - Verify syntax highlighters (TextMate, VS Code, Tree-sitter, REPL highlighter) stay token-for-token synchronized with the live compiler lexer (including every numeric/float suffix, keyword, escape, and operator) via automated parity tests.
+  - Verify every public error/failure atom name and CLI behavior matches the language specification and authoring documentation verbatim.
+  - If formal proofs (Lean/Coq/Isabelle) or design docs cite production source symbols/files, run a mechanical citation verifier asserting zero stale or renamed symbol references.
+  - Keep specs, tutorials, AI authoring guides, and CLI help strictly synchronized with the live syntax and semantics; test every code example in docs/guides directly through the live compiler!
 
 ### 12.2 Machine-Verifiable Release Certification Scorecard
 Do NOT declare a language implementation—**including its standard library**—complete, correct, stable, scalable, or performant until **every applicable row** below is checked with logged command output from the final commit across both the compiler/runtime AND the standard library:
