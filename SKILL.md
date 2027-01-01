@@ -669,7 +669,7 @@ Audit every supported ISA+OS combination (`x86_64-linux`, `x86_64-macos`, `x86_6
   - *Relocation-to-ISA Validation:* Reject any live relocation whose type/architecture mismatches the target output image ISA.
   - *Format-Specific Relocation Invariants:* Emit one PE base relocation per pointer slot (test under forced high ASLR base addresses!), resolve RISC-V PC-relative `AUIPC`+`LO12` pairs to one consistent symbol target, verify Mach-O architecture slices before bundling universal/platform packages, and implement section GC with `O(V + E)` relocation adjacency lists (never `O(V^2)` scans!).
 - **Machine-IR Verifier:** Run an automated verifier on emitted machine IR before encoding bytes (checking register classes, live-in/live-out definitions, stack-frame balance, clobber sets, branch targets, and constant-time invariants).
-- **Zero Host-Arch Contamination in Cross Runtimes:** Verify cross-compiled runtime archives contain zero host-architecture machine-code blobs and zero host-OS syscall numbers (Linux `x86_64` syscall numbers differ completely from Linux `aarch64`/`riscv64`, macOS `libSystem`, and Windows Win32!).
+- **Zero Host-Arch Contamination in Cross Runtimes & Host-Only Compilers:** Verify cross-compiled runtime archives contain zero host-architecture machine-code blobs and zero host-OS syscall numbers (Linux `x86_64` syscall numbers differ completely from Linux `aarch64`/`riscv64`, macOS `libSystem`, and Windows Win32!). Likewise, when building single-target ("host-only") compiler binaries for multiple OS/ISA platforms, audit that cross-compiling the compiler for every target stamps that target's host profile, native object/executable emitter, native linker/ABI verifier, and native shared-library suffix—never silently inheriting the build host's triple, object format, or linker invocation—and verify CI/release drivers invoke bare host-mode compilation flags (rather than cross-only `--target` flags) whenever `target == host`.
 
 ### 10.3 Real Execution of Every Cross-Compiled Binary
 - Link full runnable executables (ELF64, Mach-O64 + valid ad-hoc codesign, PE32+ `.exe`, Wasm `.wasm`, MCU firmware) and **actually execute them**:
@@ -698,7 +698,7 @@ For self-hosting compilers:
 3. **Diverse Double-Compiling (DDC):**
    - Build two distinct `stage1` compilers (`stage1_A` via a different host compiler or `-O0`, and `stage1_B` via `-O3`).
    - Compile the full compiler with both and assert **`sha256(stage2_A.o) == sha256(stage2_B.o)`**.
-4. **Zero-Host-Toolchain Clean-Room Build:** After retiring a bootstrap host language (e.g., C/Rust), verify a fresh clone with that host compiler absent from `PATH` builds and passes all fixpoint and test gates.
+4. **Zero-Host-Toolchain Clean-Room Build & Cutover Seed Continuity:** After retiring a bootstrap host language (e.g., C/Rust), verify a fresh clone with that host compiler absent from `PATH` builds and passes all fixpoint and test gates. During the transition from a legacy host-built release to the first pure self-hosted release, verify that CI and release workflows pin a checksum-verified self-hosted bootstrap seed for every native runner platform (never pointing at a legacy binary that lacks the new syntax or standalone object-emission ABI) and run green across every OS/ISA before tagging the final release.
 
 ---
 
@@ -756,9 +756,9 @@ Language adoption fails if editors, REPLs, package managers, or installers break
   - **Config-File Safety:** Any installer/configurator editing user config files (`settings.json`, `mcp.json`, shell profiles) MUST create backups, write atomically (write temp + fsync + rename), and leave existing configs 100% intact on read/parse errors or `Ctrl-C` cancellation!
 - **REPL / Interpreter / Shell:**
   - Verify live static/type checking on source execution, real `stdin`/`stdout`/`stderr` streams, real OS subprocess/pipe execution, clean signal (`SIGINT`) handling without crashing the REPL, and Valgrind `0/0`.
-- **Standard-Library Discovery & Packaging Across Channels:**
-  - Verify installed binaries automatically discover the standard library at every platform/package-manager's standard path (Homebrew, apt/deb, rpm, Arch/AUR, Nix, winget/Scoop, npm, Cargo, tarball, VS Code VSIX) with zero manual env vars required.
-  - Verify CI builds in clean-room containers/runners with zero stray host dependencies, reproducible timestamps (`SOURCE_DATE_EPOCH`), valid checksums/signatures, and working uninstall/rollback.
+- **Standard-Library, Runtime & Plugin Discovery Across All Packaging Channels:**
+  - Verify **every** installed binary automatically discovers **all** auxiliary libraries—the standard library, static runtime archives/startup objects, and dynamically loaded backend/plugin libraries—across every platform and package-manager layout (Debian/Ubuntu `lib/`, RPM/Fedora `lib64/`, Apple Silicon `/opt/homebrew/lib/`, user `~/.local/lib/`, Nix, Arch, Windows `%LOCALAPPDATA%`/`Program Files`/Scoop/WinGet/Choco, npm, PyPI, tarball, VS Code VSIX, and documented installer env overrides) with zero manual env vars required, and verify platform installers register `bin/` on `PATH` only when not already present.
+  - Verify CI builds in clean-room containers/runners with zero stray host dependencies, reproducible timestamps (`SOURCE_DATE_EPOCH`), valid checksums/signatures, POSIX/Bash-3.2 `set -u` safety (e.g., `${arr[@]+"${arr[@]}"}` for potentially empty arrays on macOS runners), and working uninstall/rollback.
 - **Documentation, Grammar, Editor & Formal-Proof Citation Lockstep:**
   - Verify syntax highlighters (TextMate, VS Code, Tree-sitter, REPL highlighter) stay token-for-token synchronized with the live compiler lexer (including every numeric/float suffix, keyword, escape, and operator) via automated parity tests.
   - Verify every public error/failure atom name and CLI behavior matches the language specification and authoring documentation verbatim.
